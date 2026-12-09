@@ -19,7 +19,11 @@ import androidx.compose.ui.unit.dp
 import com.aarush.vole.data.db.ApprovalEntity
 import com.aarush.vole.data.db.BotEntity
 import com.aarush.vole.data.db.MessageEntity
+import androidx.compose.ui.text.font.FontFamily
+import com.aarush.vole.engine.HeavyRequestPlanner
+import com.aarush.vole.ui.components.AnswerCard
 import com.aarush.vole.ui.components.ApprovalCard
+import com.aarush.vole.ui.components.ArtifactCard
 import com.aarush.vole.ui.theme.VoleThemeTokens
 import com.aarush.vole.ui.theme.VoleTokens
 
@@ -96,11 +100,49 @@ fun ChatScreen(
                             )
                         }
                     }
+                } else if (msg.senderName == "Tool Output") {
+                    var expanded by remember(msg.id) { mutableStateOf(false) }
+                    val lines = msg.body.lines()
+                    val header = lines.firstOrNull().orEmpty().ifBlank { "Tool Output" }
+                    val detail = lines.drop(1).joinToString("\n").trim()
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ArtifactCard(
+                            fileName = header,
+                            summary = if (expanded) "Tap to collapse output" else detail.lineSequence().firstOrNull().orEmpty().take(90).ifBlank { "Completed" },
+                            onOpen = { expanded = !expanded }
+                        )
+                        if (expanded && detail.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = VoleThemeTokens.colors.surfaceSubtle,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                            ) {
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = VoleThemeTokens.colors.ink,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
                 } else {
                     // Bot prose rests directly on the warm paper canvas — zero box clutter.
+                    val choices = remember(msg.id, msg.planJson) {
+                        msg.planJson?.let { HeavyRequestPlanner.parsePlan(it).choices }.orEmpty()
+                    }
+                    val isLatestMsg = messages.lastOrNull()?.id == msg.id
                     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(msg.senderName, style = MaterialTheme.typography.labelSmall, color = VoleThemeTokens.colors.muted, fontWeight = FontWeight.SemiBold)
                         Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = VoleThemeTokens.colors.ink)
+                        if (isLatestMsg && choices.isNotEmpty() && !thinking) {
+                            AnswerCard(
+                                question = "Choose a quick reply",
+                                options = choices,
+                                onSelect = onSend
+                            )
+                        }
                     }
                 }
             }

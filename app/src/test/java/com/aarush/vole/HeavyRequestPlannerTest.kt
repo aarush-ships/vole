@@ -42,4 +42,11 @@ class HeavyRequestPlannerTest {
         assertEquals("", plan.steps[0].args["label"])
         assertEquals(3, plan.memoryPatch.size)
     }
+
+    @Test
+    fun parsesQuickReplyChoicesAndCapsAtFour() {
+        val raw = """{"reply":"Pick a mode","choices":["Fast","Balanced","Deep","Offline","Extra"]}"""
+        val plan = HeavyRequestPlanner.parsePlan(raw)
+        assertEquals(listOf("Fast", "Balanced", "Deep", "Offline"), plan.choices)
+    }
 }

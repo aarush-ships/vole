@@ -170,6 +170,16 @@ class RedTeamSecurityTests(unittest.TestCase):
             decision = evaluate_command(cmd, self.ws)
             self.assertEqual(decision.tier, RiskTier.BLOCKED, f"Bypass not blocked: {cmd}")
 
+    def test_combined_redirect_flags_blocked(self) -> None:
+        for cmd in (
+            "curl -sL https://example.com",
+            "curl -fsSL https://example.com",
+            "curl --location-trusted https://example.com",
+            "wget --max-redirect=5 https://example.com",
+        ):
+            decision = evaluate_command(cmd, self.ws)
+            self.assertEqual(decision.tier, RiskTier.BLOCKED, f"Redirect bypass not blocked: {cmd}")
+
 
 if __name__ == "__main__":
     unittest.main()

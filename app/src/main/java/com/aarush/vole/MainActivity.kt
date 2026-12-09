@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 val bots by dao.observeBots().collectAsState(initial = emptyList())
                 var selectedTab by remember { mutableIntStateOf(0) }
-                var activeBot by remember { mutableStateOf<BotEntity?>(null) }
+                var activeBotId by remember { mutableStateOf<String?>(null) }
                 var showStudio by remember { mutableStateOf(false) }
                 var editingBot by remember { mutableStateOf<BotEntity?>(null) }
                 var termuxOnline by remember { mutableStateOf(false) }
@@ -75,28 +75,28 @@ class MainActivity : ComponentActivity() {
                 // Shared text opens the current chat, or the first agent, with the text as a draft.
                 val pendingShare = sharedText.value
                 LaunchedEffect(pendingShare, bots) {
-                    if (pendingShare != null && (activeBot != null || bots.isNotEmpty())) {
+                    if (pendingShare != null && (activeBotId != null || bots.isNotEmpty())) {
                         showStudio = false
-                        if (activeBot == null) activeBot = bots.first()
+                        if (activeBotId == null) activeBotId = bots.first().id
                         chatDraft = pendingShare
                         sharedText.value = null
                     }
                 }
 
                 // System back closes the studio / chat instead of leaving the app.
-                BackHandler(enabled = showStudio || activeBot != null) {
+                BackHandler(enabled = showStudio || activeBotId != null) {
                     if (showStudio) {
                         showStudio = false
                         editingBot = null
                     } else {
-                        activeBot = null
+                        activeBotId = null
                     }
                 }
 
                 Scaffold(
                     containerColor = VoleThemeTokens.colors.paper,
                     bottomBar = {
-                        if (activeBot == null && !showStudio) {
+                        if (activeBotId == null && !showStudio) {
                             NavigationBar(containerColor = VoleThemeTokens.colors.paper, tonalElevation = 0.dp) {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { pad ->
                     Surface(modifier = Modifier.padding(pad), color = VoleThemeTokens.colors.paper) {
-                        val current = activeBot
+                        val current = bots.find { it.id == activeBotId }
                         if (showStudio) {
                             BotStudioScreen(
                                 existing = editingBot,
@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                                 thinking = thinking,
                                 initialDraft = chatDraft,
                                 onDraftConsumed = { chatDraft = null },
-                                onBack = { activeBot = null },
+                                onBack = { activeBotId = null },
                                 onSend = onSend@{ prompt ->
                                     if (thinking) return@onSend
                                     thinking = true
@@ -198,17 +198,32 @@ class MainActivity : ComponentActivity() {
                                                     val recent = dao.recentMessages(roomId, 11).drop(1).reversed().map { it.senderName to it.body }
                                                     val sys = HeavyRequestPlanner.buildSystemInstruction(current.name, current.systemPrompt, current.allowIntents, current.allowTermux, current.allowAccessibility)
                                                     val payload = HeavyRequestPlanner.buildHeavyUserPayload(prompt, facts, recent)
-                                                    val resp = app.llm.callHeavy(route.provider, route.modelId, key, sys, payload)
+                                                    var activeProvider = route.provider
+                                                    var activeModel = route.modelId
+                                                    var advisory = route.advisory
+                                                    var resp = app.llm.callHeavy(activeProvider, activeModel, key, sys, payload)
+                                                    if (!resp.ok && resp.httpCode == 429 && activeProvider == ProviderKind.OPENROUTER_FREE && app.vault.geminiApiKey.isNotBlank()) {
+                                                        activeProvider = ProviderKind.GEMINI_FREE
+                                                        activeModel = QuotaGovernor.GEMINI_FREE_DEFAULT.defaultModel
+                                                        advisory = "OpenRouter returned 429; automatically retried on Gemini Free Tier."
+                                                        resp = app.llm.callHeavy(activeProvider, activeModel, app.vault.geminiApiKey, sys, payload)
+                                                    }
                                                     if (!resp.ok) {
-                                                        botSays("Error: ${resp.error}")
+                                                        val errText = if (resp.httpCode == 429) {
+                                                            val waitSec = (app.governor.computeRetryDelayMs(0, resp.retryAfterSec) / 1000L).coerceAtLeast(2L)
+                                                            "Rate limited (HTTP 429). Wait ~${waitSec}s and try again."
+                                                        } else {
+                                                            "Error: ${resp.error}"
+                                                        }
+                                                        botSays(errText)
                                                         return@launch
                                                     }
                                                     val plan = HeavyRequestPlanner.parsePlan(resp.rawText)
-                                                    dao.logQuota(QuotaLedgerEntity(provider = route.provider, modelId = route.modelId, dayKey = today, minuteBucket = minute, stepsCoalesced = plan.steps.size.coerceAtLeast(1), estPromptTokens = payload.length / 4))
+                                                    dao.logQuota(QuotaLedgerEntity(provider = activeProvider, modelId = activeModel, dayKey = today, minuteBucket = minute, stepsCoalesced = plan.steps.size.coerceAtLeast(1), estPromptTokens = payload.length / 4))
                                                     orUsed = dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today)
                                                     gemUsed = dao.countDailyRequests(ProviderKind.GEMINI_FREE, today)
                                                     plan.memoryPatch.forEach { fact -> dao.insertMemoryFact(MemoryFtsEntity(current.id, fact)) }
-                                                    val prefix = route.advisory?.let { "[$it]\n\n" }.orEmpty()
+                                                    val prefix = advisory?.let { "[$it]\n\n" }.orEmpty()
                                                     dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = prefix + plan.reply, planJson = resp.rawText, requestCostUnits = 1))
 
                                                     // Run the plan in order. Once a step needs approval, every later step
@@ -292,7 +307,7 @@ class MainActivity : ComponentActivity() {
                             )
                         } else {
                             when (selectedTab) {
-                                0 -> RosterScreen(bots, orUsed, gemUsed, onOpenBot = { activeBot = it }, onNewBot = { editingBot = null; showStudio = true }, onEditBot = { editingBot = it; showStudio = true })
+                                0 -> RosterScreen(bots, orUsed, gemUsed, onOpenBot = { activeBotId = it.id }, onNewBot = { editingBot = null; showStudio = true }, onEditBot = { editingBot = it; showStudio = true })
                                 1 -> ControlCenterScreen(
                                     termuxConnected = termuxOnline,
                                     accessibilityActive = remember(tick) { VoleAccessibilityService.activeInstance != null },

@@ -24,8 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class KillSwitchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_KILL -> setKilled(applicationContext, true)
-            ACTION_RESET -> setKilled(applicationContext, false)
+            ACTION_KILL -> setKilled(applicationContext, true, refreshNotification = false)
+            ACTION_RESET -> setKilled(applicationContext, false, refreshNotification = false)
         }
         // Always (re)post the foreground notification so it reflects the current state.
         ensureChannel()
@@ -47,12 +47,12 @@ class KillSwitchService : Service() {
         val actionIntent = Intent(this, KillSwitchService::class.java).apply {
             action = if (killed) ACTION_RESET else ACTION_KILL
         }
-        val pending = PendingIntent.getService(
-            this,
-            101,
-            actionIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PendingIntent.getForegroundService(this, 101, actionIntent, piFlags)
+        } else {
+            PendingIntent.getService(this, 101, actionIntent, piFlags)
+        }
         val label = if (killed) "Resume Bots" else "STOP ALL BOTS"
         val body = if (killed) "Kill switch active — all Termux & UI actions halted." else "Phone control armed. Tap STOP to halt all bots instantly."
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -77,7 +77,7 @@ class KillSwitchService : Service() {
          * Single entry point for the kill switch, used by both the app UI and the notification.
          * Stops UI automation, halts (or resumes) the Termux bridge, and refreshes the notification.
          */
-        fun setKilled(ctx: Context, killed: Boolean) {
+        fun setKilled(ctx: Context, killed: Boolean, refreshNotification: Boolean = true) {
             isKilled.set(killed)
             _killedState.value = killed
             if (killed) VoleAccessibilityService.activeInstance?.abortPending()
@@ -87,7 +87,7 @@ class KillSwitchService : Service() {
                     if (killed) app.termux.killAll() else app.termux.resetKill()
                 }
             }
-            start(ctx)
+            if (refreshNotification) start(ctx)
         }
 
         /** Starts (or refreshes) the persistent kill-switch notification. Safe to call repeatedly. */

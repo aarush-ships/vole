@@ -204,7 +204,11 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     if exe in CONFIRM_BINS:
         if exe in ("curl", "wget"):
             for arg in argv[1:]:
-                if arg in ("-L", "--location"):
+                if arg in ("-L", "--location", "--location-trusted") or (
+                    exe == "curl" and arg.startswith("-") and not arg.startswith("--") and "L" in arg[1:]
+                ) or (
+                    exe == "wget" and arg.startswith("--max-redirect") and arg != "--max-redirect=0"
+                ):
                     return PolicyDecision(RiskTier.BLOCKED, "HTTP redirects (-L/--location) disabled to prevent SSRF bypass")
                 target = arg
                 if not arg.startswith("-") and "://" not in arg:
