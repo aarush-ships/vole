@@ -60,9 +60,29 @@ object RiskClassifier {
         else -> RiskAssessment(ToolRisk.BLOCKED, "Unsupported intent tool: ${step.tool}")
     }
 
-    private fun classifyTermux(step: PlannedStep): RiskAssessment {
-        if (step.tool.lowercase() == "files_list") return RiskAssessment(ToolRisk.SAFE, "Workspace directory listing.")
-        val cmd = step.args["command"].orEmpty().trim()
+    private fun classifyTermux(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
+        "files_list" -> RiskAssessment(ToolRisk.SAFE, "Workspace directory listing.")
+        "exec", "termux_api" -> classifyTermuxCommand(step.args["command"].orEmpty())
+        "batch" -> {
+            val cmds = batchCommands(step)
+            if (cmds.isEmpty()) {
+                RiskAssessment(ToolRisk.BLOCKED, "Empty Termux batch.")
+            } else {
+                // The batch is only as safe as its riskiest command.
+                val each = cmds.map { classifyTermuxCommand(it) }
+                each.firstOrNull { it.risk == ToolRisk.BLOCKED }
+                    ?: each.firstOrNull { it.risk == ToolRisk.CONFIRM }
+                    ?: RiskAssessment(ToolRisk.SAFE, "Read-only Termux batch.")
+            }
+        }
+        else -> RiskAssessment(ToolRisk.BLOCKED, "Unsupported Termux tool: ${step.tool}")
+    }
+
+    fun batchCommands(step: PlannedStep): List<String> =
+        step.args["commands"].orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
+
+    private fun classifyTermuxCommand(rawCmd: String): RiskAssessment {
+        val cmd = rawCmd.trim()
         if (cmd.isEmpty()) return RiskAssessment(ToolRisk.BLOCKED, "Empty Termux command.")
         if (shellMetaRegex.containsMatchIn(cmd)) {
             return RiskAssessment(ToolRisk.BLOCKED, "Shell metacharacters are blocked by Vole policy.")

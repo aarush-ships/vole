@@ -45,4 +45,14 @@ class RiskClassifierTest {
         assertEquals(ToolRisk.BLOCKED, res.risk)
         assertTrue(res.reason.contains("disabled", ignoreCase = true))
     }
+
+    @Test
+    fun batchIsAsRiskyAsItsRiskiestCommand() {
+        val safe = PlannedStep("termux", "batch", mapOf("commands" to "ls\npwd"))
+        assertEquals(ToolRisk.SAFE, RiskClassifier.classify(safe, PermissionMode.AUTO_SAFE).risk)
+        val mixed = PlannedStep("termux", "batch", mapOf("commands" to "ls\ncurl https://example.com"))
+        assertEquals(ToolRisk.CONFIRM, RiskClassifier.classify(mixed, PermissionMode.AUTO_SAFE).risk)
+        val bad = PlannedStep("termux", "batch", mapOf("commands" to "ls\nrm -rf x"))
+        assertEquals(ToolRisk.BLOCKED, RiskClassifier.classify(bad, PermissionMode.AUTO_SAFE).risk)
+    }
 }

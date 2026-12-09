@@ -6,6 +6,7 @@ import ipaddress
 import os
 import re
 import shlex
+import socket
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -124,7 +125,25 @@ def _is_blocked_ssrf_url(raw_arg: str) -> str | None:
             if v4.is_loopback or v4.is_link_local or v4.is_private or v4.is_unspecified:
                 return f"SSRF to IPv4-mapped internal IP '{v4}' blocked"
     except ValueError:
-        pass
+        return _resolves_to_internal(host)
+    return None
+
+
+def _resolves_to_internal(host: str) -> str | None:
+    """Catch hostnames like 127.0.0.1.nip.io that resolve to internal addresses."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
+        return None  # unresolvable here; curl will fail on its own
+    for info in infos:
+        try:
+            ip_obj = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        except ValueError:
+            continue
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_private or ip_obj.is_unspecified:
+            return f"SSRF: host '{host}' resolves to internal IP '{ip_obj}'"
     return None
 
 
@@ -154,19 +173,23 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     if _contains_sensitive_target(argv[1:]):
         return PolicyDecision(RiskTier.BLOCKED, "command references a protected secret or system path")
 
-    # Enforce workspace jail on absolute paths, traversals, AND relative symlinks inside workspace.
+    # Enforce the workspace jail on every path-like argument. Resolving each one follows
+    # symlinks at any depth (e.g. "link/passwd" where link -> /etc), not just the last part.
     for arg in argv[1:]:
-        if arg.startswith("-") or "://" in arg:
+        if "://" in arg:
             continue
-        candidate = Path(arg)
-        rel_in_ws = workspace_root / candidate
-        must_check = ".." in candidate.parts or arg.startswith("/") or arg.startswith("~") or rel_in_ws.is_symlink()
-        if must_check:
-            expanded = os.path.expanduser(arg) if arg.startswith("~") else arg
-            try:
-                resolve_jailed_path(expanded, workspace_root)
-            except PermissionError:
-                return PolicyDecision(RiskTier.BLOCKED, f"argument escapes workspace jail: {arg}")
+        if arg.startswith("-"):
+            # --file=/etc/passwd style flags carry a path after the "="
+            if "=" not in arg:
+                continue
+            arg = arg.split("=", 1)[1]
+            if not arg:
+                continue
+        expanded = os.path.expanduser(arg) if arg.startswith("~") else arg
+        try:
+            resolve_jailed_path(expanded, workspace_root)
+        except (PermissionError, OSError, RuntimeError, ValueError):
+            return PolicyDecision(RiskTier.BLOCKED, f"argument escapes workspace jail: {arg}")
 
     if exe == "find" and any(flag in argv[1:] for flag in ("-exec", "-execdir", "-delete", "-ok")):
         return PolicyDecision(RiskTier.BLOCKED, "find -exec/-delete is blocked")
@@ -183,7 +206,11 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
             for arg in argv[1:]:
                 if arg in ("-L", "--location"):
                     return PolicyDecision(RiskTier.BLOCKED, "HTTP redirects (-L/--location) disabled to prevent SSRF bypass")
-                ssrf_err = _is_blocked_ssrf_url(arg)
+                target = arg
+                if not arg.startswith("-") and "://" not in arg:
+                    # curl/wget treat a bare "host/path" as http://host/path
+                    target = f"http://{arg}"
+                ssrf_err = _is_blocked_ssrf_url(target)
                 if ssrf_err:
                     return PolicyDecision(RiskTier.BLOCKED, ssrf_err)
         return PolicyDecision(RiskTier.CONFIRM, f"command '{exe}' requires human approval", argv)

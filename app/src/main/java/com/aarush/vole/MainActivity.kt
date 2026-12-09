@@ -1,10 +1,15 @@
 package com.aarush.vole
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -14,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.aarush.vole.data.db.*
 import com.aarush.vole.engine.*
 import com.aarush.vole.tools.*
@@ -21,7 +27,6 @@ import com.aarush.vole.ui.screens.*
 import com.aarush.vole.ui.theme.ThemeMode
 import com.aarush.vole.ui.theme.VoleTheme
 import com.aarush.vole.ui.theme.VoleThemeTokens
-import com.aarush.vole.ui.theme.VoleTokens
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -29,10 +34,20 @@ import java.time.LocalDate
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    // Text shared into Vole from another app's share sheet, waiting to land in a chat draft.
+    private val sharedText = mutableStateOf<String?>(null)
+    // Bumped on every resume so status that can change outside the app (accessibility, quotas) refreshes.
+    private val resumeTick = mutableIntStateOf(0)
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { KillSwitchService.start(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as VoleApp
         val dao = app.db.dao()
+        sharedText.value = extractSharedText(intent)
+        startKillSwitchNotification()
 
         setContent {
             var themeMode by remember { mutableStateOf(runCatching { ThemeMode.valueOf(app.vault.themeMode) }.getOrDefault(ThemeMode.SYSTEM)) }
@@ -44,14 +59,38 @@ class MainActivity : ComponentActivity() {
                 var showStudio by remember { mutableStateOf(false) }
                 var editingBot by remember { mutableStateOf<BotEntity?>(null) }
                 var termuxOnline by remember { mutableStateOf(false) }
-                var killed by remember { mutableStateOf(KillSwitchService.isKilled.get()) }
+                val killed by KillSwitchService.killedState.collectAsState()
                 var orUsed by remember { mutableIntStateOf(0) }
                 var gemUsed by remember { mutableIntStateOf(0) }
+                var thinking by remember { mutableStateOf(false) }
+                var chatDraft by remember { mutableStateOf<String?>(null) }
+                val tick = resumeTick.intValue
 
-                LaunchedEffect(Unit) {
+                LaunchedEffect(tick) {
                     val today = LocalDate.now().toString()
                     orUsed = dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today)
                     gemUsed = dao.countDailyRequests(ProviderKind.GEMINI_FREE, today)
+                }
+
+                // Shared text opens the current chat, or the first agent, with the text as a draft.
+                val pendingShare = sharedText.value
+                LaunchedEffect(pendingShare, bots) {
+                    if (pendingShare != null && (activeBot != null || bots.isNotEmpty())) {
+                        showStudio = false
+                        if (activeBot == null) activeBot = bots.first()
+                        chatDraft = pendingShare
+                        sharedText.value = null
+                    }
+                }
+
+                // System back closes the studio / chat instead of leaving the app.
+                BackHandler(enabled = showStudio || activeBot != null) {
+                    if (showStudio) {
+                        showStudio = false
+                        editingBot = null
+                    } else {
+                        activeBot = null
+                    }
                 }
 
                 Scaffold(
@@ -93,11 +132,15 @@ class MainActivity : ComponentActivity() {
                                     editingBot = null
                                 },
                                 onImportJson = { raw ->
-                                    MausBotImporter.parseToBot(raw).onSuccess { imported ->
-                                        scope.launch { dao.upsertBot(imported) }
-                                        showStudio = false
-                                        editingBot = null
-                                    }
+                                    MausBotImporter.parseToBot(raw).fold(
+                                        onSuccess = { imported ->
+                                            scope.launch { dao.upsertBot(imported) }
+                                            showStudio = false
+                                            editingBot = null
+                                            null
+                                        },
+                                        onFailure = { err -> "Couldn't import: ${err.message ?: "invalid JSON"}" }
+                                    )
                                 }
                             )
                         } else if (current != null) {
@@ -105,39 +148,61 @@ class MainActivity : ComponentActivity() {
                             val msgs by dao.observeMessages(roomId).collectAsState(initial = emptyList())
                             val approvals by dao.observePendingApprovals(roomId).collectAsState(initial = emptyList())
 
+                            suspend fun say(senderId: String, senderName: String, body: String) {
+                                dao.insertMessage(MessageEntity(roomId = roomId, senderId = senderId, senderName = senderName, isUser = false, body = body))
+                            }
+                            suspend fun botSays(body: String) = say(current.id, current.name, body)
+                            suspend fun guardSays(body: String) = say("guard", "Vole Guard", body)
+                            suspend fun toolSays(step: PlannedStep, out: ToolExecResult) =
+                                say("guard", "Tool Output", "${step.layer}.${step.tool}${if (out.ok) "" else " (failed)"}\n${out.output.take(4_000)}")
+
                             ChatScreen(
                                 bot = current,
                                 messages = msgs,
                                 approvals = approvals,
+                                thinking = thinking,
+                                initialDraft = chatDraft,
+                                onDraftConsumed = { chatDraft = null },
                                 onBack = { activeBot = null },
-                                onSend = { prompt ->
+                                onSend = onSend@{ prompt ->
+                                    if (thinking) return@onSend
+                                    thinking = true
                                     scope.launch {
-                                        dao.insertMessage(MessageEntity(roomId = roomId, senderId = "user", senderName = "You", isUser = true, body = prompt))
-                                        val today = LocalDate.now().toString()
-                                        val minute = System.currentTimeMillis() / 60_000L
-                                        val route = app.governor.decideRoute(
-                                            current.provider, current.modelId,
-                                            dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today),
-                                            dao.countMinuteRequests(ProviderKind.OPENROUTER_FREE, minute),
-                                            dao.countDailyRequests(ProviderKind.GEMINI_FREE, today),
-                                            dao.countMinuteRequests(ProviderKind.GEMINI_FREE, minute),
-                                            app.vault.geminiApiKey.isNotBlank(),
-                                            app.vault.openRouterApiKey.isNotBlank()
-                                        )
-                                        when (route) {
-                                            is RouteDecision.Exhausted -> dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = route.reason))
-                                            is RouteDecision.Backoff -> dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = route.reason))
-                                            is RouteDecision.Proceed -> {
-                                                val key = if (route.provider == ProviderKind.GEMINI_FREE) app.vault.geminiApiKey else app.vault.openRouterApiKey
-                                                val fts = HeavyRequestPlanner.sanitizeFtsQuery(prompt)
-                                                val facts = if (fts.isNotBlank()) runCatching { dao.searchMemory(current.id, fts) }.getOrDefault(emptyList()) else emptyList()
-                                                val recent = dao.recentMessages(roomId, 10).reversed().map { it.senderName to it.body }
-                                                val sys = HeavyRequestPlanner.buildSystemInstruction(current.name, current.systemPrompt, current.allowIntents, current.allowTermux, current.allowAccessibility)
-                                                val payload = HeavyRequestPlanner.buildHeavyUserPayload(prompt, facts, recent)
-                                                val resp = app.llm.callHeavy(route.provider, route.modelId, key, sys, payload)
-                                                if (!resp.ok) {
-                                                    dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = "Error: ${resp.error}"))
-                                                } else {
+                                        try {
+                                            dao.insertMessage(MessageEntity(roomId = roomId, senderId = "user", senderName = "You", isUser = true, body = prompt))
+                                            if (current.provider == ProviderKind.TERMUX_CLI) {
+                                                botSays("The Termux CLI engine isn't supported yet. Edit this agent and switch it to Gemini or OpenRouter.")
+                                                return@launch
+                                            }
+                                            val today = LocalDate.now().toString()
+                                            val minute = System.currentTimeMillis() / 60_000L
+                                            val route = app.governor.decideRoute(
+                                                current.provider, current.modelId,
+                                                dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today),
+                                                dao.countMinuteRequests(ProviderKind.OPENROUTER_FREE, minute),
+                                                dao.countDailyRequests(ProviderKind.GEMINI_FREE, today),
+                                                dao.countMinuteRequests(ProviderKind.GEMINI_FREE, minute),
+                                                app.vault.geminiApiKey.isNotBlank(),
+                                                app.vault.openRouterApiKey.isNotBlank()
+                                            )
+                                            when (route) {
+                                                is RouteDecision.Exhausted -> botSays(
+                                                    if (!app.vault.hasAnyApiKey()) "Add a Gemini or OpenRouter API key in the Vault tab first." else route.reason
+                                                )
+                                                is RouteDecision.Backoff -> botSays(route.reason)
+                                                is RouteDecision.Proceed -> {
+                                                    val key = if (route.provider == ProviderKind.GEMINI_FREE) app.vault.geminiApiKey else app.vault.openRouterApiKey
+                                                    val fts = HeavyRequestPlanner.sanitizeFtsQuery(prompt)
+                                                    val facts = if (fts.isNotBlank()) runCatching { dao.searchMemory(current.id, fts) }.getOrDefault(emptyList()) else emptyList()
+                                                    // Drop the newest row (the prompt we just saved) so it isn't sent twice.
+                                                    val recent = dao.recentMessages(roomId, 11).drop(1).reversed().map { it.senderName to it.body }
+                                                    val sys = HeavyRequestPlanner.buildSystemInstruction(current.name, current.systemPrompt, current.allowIntents, current.allowTermux, current.allowAccessibility)
+                                                    val payload = HeavyRequestPlanner.buildHeavyUserPayload(prompt, facts, recent)
+                                                    val resp = app.llm.callHeavy(route.provider, route.modelId, key, sys, payload)
+                                                    if (!resp.ok) {
+                                                        botSays("Error: ${resp.error}")
+                                                        return@launch
+                                                    }
                                                     val plan = HeavyRequestPlanner.parsePlan(resp.rawText)
                                                     dao.logQuota(QuotaLedgerEntity(provider = route.provider, modelId = route.modelId, dayKey = today, minuteBucket = minute, stepsCoalesced = plan.steps.size.coerceAtLeast(1), estPromptTokens = payload.length / 4))
                                                     orUsed = dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today)
@@ -146,65 +211,79 @@ class MainActivity : ComponentActivity() {
                                                     val prefix = route.advisory?.let { "[$it]\n\n" }.orEmpty()
                                                     dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = prefix + plan.reply, planJson = resp.rawText, requestCostUnits = 1))
 
-                                                    for (step in plan.steps) {
+                                                    // Run the plan in order. Once a step needs approval, every later step
+                                                    // waits for approval too, so nothing runs ahead of it.
+                                                    var waitingOnApproval = false
+                                                    val baseTime = System.currentTimeMillis()
+                                                    for ((index, step) in plan.steps.withIndex()) {
                                                         val risk = RiskClassifier.classify(step, current.permissionMode, current.allowIntents, current.allowTermux, current.allowAccessibility)
-                                                        when (risk.risk) {
-                                                            ToolRisk.SAFE -> {
-                                                                if (step.layer == "intent") app.intentTools.execute(step.tool, step.args)
-                                                                else if (step.layer == "termux") app.termux.exec(step.args["command"].orEmpty(), approved = false)
+                                                        val stopOnError = !step.onError.equals("continue", ignoreCase = true)
+                                                        val remaining = plan.steps.size - index - 1
+                                                        if (risk.risk == ToolRisk.BLOCKED) {
+                                                            guardSays("Blocked ${step.layer}.${step.tool}: ${risk.reason}")
+                                                            if (stopOnError) {
+                                                                if (remaining > 0) guardSays("Skipped $remaining remaining step(s).")
+                                                                break
                                                             }
-                                                            ToolRisk.CONFIRM -> {
-                                                                dao.upsertApproval(ApprovalEntity(
-                                                                    id = UUID.randomUUID().toString(),
-                                                                    roomId = roomId,
-                                                                    botId = current.id,
-                                                                    layer = step.layer,
-                                                                    toolName = step.tool,
-                                                                    summary = step.args.entries.joinToString(" ") { "${it.key}=${it.value}" }.ifBlank { step.tool },
-                                                                    payloadJson = Json.encodeToString(step),
-                                                                    riskReason = risk.reason
-                                                                ))
-                                                            }
-                                                            ToolRisk.BLOCKED -> {
-                                                                dao.insertMessage(MessageEntity(roomId = roomId, senderId = "guard", senderName = "Vole Guard", isUser = false, body = "Blocked ${step.layer}.${step.tool}: ${risk.reason}"))
-                                                            }
+                                                            continue
+                                                        }
+                                                        if (risk.risk == ToolRisk.CONFIRM || waitingOnApproval) {
+                                                            dao.upsertApproval(ApprovalEntity(
+                                                                id = UUID.randomUUID().toString(),
+                                                                roomId = roomId,
+                                                                botId = current.id,
+                                                                layer = step.layer,
+                                                                toolName = step.tool,
+                                                                summary = step.args.entries.joinToString(" ") { "${it.key}=${it.value}" }.ifBlank { step.tool },
+                                                                payloadJson = Json.encodeToString(step),
+                                                                riskReason = if (risk.risk == ToolRisk.CONFIRM) risk.reason else "Runs after an earlier step that needs approval.",
+                                                                createdAt = baseTime + index
+                                                            ))
+                                                            waitingOnApproval = true
+                                                            continue
+                                                        }
+                                                        val out = executeStep(app, step, approved = false)
+                                                        toolSays(step, out)
+                                                        if (!out.ok && stopOnError) {
+                                                            if (remaining > 0) guardSays("Stopped: ${step.layer}.${step.tool} failed, so $remaining remaining step(s) were skipped.")
+                                                            break
                                                         }
                                                     }
                                                 }
                                             }
+                                        } finally {
+                                            thinking = false
                                         }
                                     }
                                 },
                                 onApprove = { item ->
                                     scope.launch {
                                         if (item.status != ApprovalStatus.PENDING) return@launch
+                                        // Re-read the bot so layer toggles changed since the request still apply.
+                                        val bot = dao.getBot(item.botId) ?: current
                                         val layerAllowed = when (item.layer.lowercase()) {
-                                            "intent" -> current.allowIntents
-                                            "termux" -> current.allowTermux
-                                            "accessibility" -> current.allowAccessibility
+                                            "intent" -> bot.allowIntents
+                                            "termux" -> bot.allowTermux
+                                            "accessibility" -> bot.allowAccessibility
                                             else -> false
                                         }
                                         if (!layerAllowed) {
                                             dao.setApprovalStatus(item.id, ApprovalStatus.DENIED)
-                                            dao.insertMessage(MessageEntity(roomId = roomId, senderId = "guard", senderName = "Vole Guard", isUser = false, body = "Denied: ${item.layer} layer is disabled for ${current.name}."))
+                                            guardSays("Denied: ${item.layer} layer is disabled for ${bot.name}.")
                                             return@launch
                                         }
                                         if (KillSwitchService.isKilled.get()) {
-                                            dao.insertMessage(MessageEntity(roomId = roomId, senderId = "guard", senderName = "Vole Guard", isUser = false, body = "Blocked: Kill switch is active."))
+                                            guardSays("Blocked: Kill switch is active.")
                                             return@launch
                                         }
-                                        dao.setApprovalStatus(item.id, ApprovalStatus.APPROVED)
+                                        // Atomic claim: a double tap can't run the same action twice.
+                                        if (dao.claimApproval(item.id) == 0) return@launch
                                         val step = runCatching { Json.decodeFromString<PlannedStep>(item.payloadJson) }.getOrNull()
-                                        val out = when (item.layer) {
-                                            "intent" -> if (step != null) app.intentTools.execute(step.tool, step.args) else ToolExecResult(false, "Malformed intent payload")
-                                            "termux" -> app.termux.exec(step?.args?.get("command").orEmpty(), approved = true)
-                                            "accessibility" -> when (step?.tool?.lowercase()) {
-                                                "type" -> VoleAccessibilityService.activeInstance?.typeIntoFocused(step.args["text"].orEmpty()) ?: ToolExecResult(false, "Accessibility service not enabled")
-                                                else -> VoleAccessibilityService.activeInstance?.tapByLabel(step?.args?.get("label").orEmpty()) ?: ToolExecResult(false, "Accessibility service not enabled")
-                                            }
-                                            else -> ToolExecResult(false, "Unknown layer: ${item.layer}")
+                                        if (step == null) {
+                                            guardSays("Couldn't run ${item.layer}.${item.toolName}: malformed payload.")
+                                            return@launch
                                         }
-                                        dao.insertMessage(MessageEntity(roomId = roomId, senderId = "guard", senderName = "Tool Output", isUser = false, body = out.output))
+                                        toolSays(step, executeStep(app, step, approved = true))
                                     }
                                 },
                                 onDeny = { item ->
@@ -216,14 +295,9 @@ class MainActivity : ComponentActivity() {
                                 0 -> RosterScreen(bots, orUsed, gemUsed, onOpenBot = { activeBot = it }, onNewBot = { editingBot = null; showStudio = true }, onEditBot = { editingBot = it; showStudio = true })
                                 1 -> ControlCenterScreen(
                                     termuxConnected = termuxOnline,
-                                    accessibilityActive = VoleAccessibilityService.activeInstance != null,
+                                    accessibilityActive = remember(tick) { VoleAccessibilityService.activeInstance != null },
                                     killSwitchActive = killed,
-                                    onToggleKillSwitch = {
-                                        val next = !killed
-                                        killed = next
-                                        KillSwitchService.isKilled.set(next)
-                                        if (next) scope.launch { app.termux.killAll() }
-                                    },
+                                    onToggleKillSwitch = { KillSwitchService.setKilled(this@MainActivity, !killed) },
                                     onPingTermux = { scope.launch { termuxOnline = app.termux.health().ok } },
                                     onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                                 )
@@ -245,6 +319,54 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        extractSharedText(intent)?.let { sharedText.value = it }
+    }
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.take(4_000)
+    }
+
+    private fun startKillSwitchNotification() {
+        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else KillSwitchService.start(this)
+    }
+
+    /** Runs one planned step on its layer. [approved] is true only after the user tapped Allow. */
+    private suspend fun executeStep(app: VoleApp, step: PlannedStep, approved: Boolean): ToolExecResult {
+        if (KillSwitchService.isKilled.get()) return ToolExecResult(false, "Blocked: kill switch is active.")
+        return when (step.layer.lowercase()) {
+            "intent" -> app.intentTools.execute(step.tool, step.args)
+            "termux" -> when (step.tool.lowercase()) {
+                "files_list" -> app.termux.listFiles(step.args["path"].orEmpty())
+                "batch" -> app.termux.batch(RiskClassifier.batchCommands(step), approved)
+                else -> app.termux.exec(step.args["command"].orEmpty(), approved)
+            }
+            "accessibility" -> {
+                val svc = VoleAccessibilityService.activeInstance
+                    ?: return ToolExecResult(false, "Accessibility service not enabled. Turn on Vole Phone Control in Control → Configure.")
+                when (step.tool.lowercase()) {
+                    "snapshot" -> ToolExecResult(true, svc.compactUiSnapshot())
+                    "tap" -> svc.tapByLabel(step.args["label"].orEmpty())
+                    "type" -> svc.typeIntoFocused(step.args["text"].orEmpty())
+                    "scroll" -> svc.scroll(step.args["direction"].orEmpty())
+                    "back", "home" -> svc.navigate(step.tool)
+                    else -> ToolExecResult(false, "Unsupported accessibility action: ${step.tool}")
+                }
+            }
+            else -> ToolExecResult(false, "Unknown layer: ${step.layer}")
         }
     }
 }

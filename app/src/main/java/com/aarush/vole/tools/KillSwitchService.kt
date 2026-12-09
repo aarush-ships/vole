@@ -10,25 +10,26 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.aarush.vole.VoleApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 class KillSwitchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_KILL -> {
-                isKilled.set(true)
-                VoleAccessibilityService.activeInstance?.abortPending()
-                updateNotification(killed = true)
-            }
-            ACTION_RESET -> {
-                isKilled.set(false)
-                updateNotification(killed = false)
-            }
-            else -> {
-                ensureChannel()
-                startForeground(NOTIF_ID, buildNotification(isKilled.get()))
-            }
+            ACTION_KILL -> setKilled(applicationContext, true)
+            ACTION_RESET -> setKilled(applicationContext, false)
         }
+        // Always (re)post the foreground notification so it reflects the current state.
+        ensureChannel()
+        startForeground(NOTIF_ID, buildNotification(isKilled.get()))
         return START_STICKY
     }
 
@@ -40,11 +41,6 @@ class KillSwitchService : Service() {
             val ch = NotificationChannel(CHANNEL_ID, "Vole Kill Switch", NotificationManager.IMPORTANCE_LOW)
             nm.createNotificationChannel(ch)
         }
-    }
-
-    private fun updateNotification(killed: Boolean) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification(killed))
     }
 
     private fun buildNotification(killed: Boolean): Notification {
@@ -70,6 +66,36 @@ class KillSwitchService : Service() {
 
     companion object {
         val isKilled = AtomicBoolean(false)
+
+        private val _killedState = MutableStateFlow(false)
+        /** Observable copy of [isKilled] so the in-app button and the notification stay in sync. */
+        val killedState: StateFlow<Boolean> = _killedState.asStateFlow()
+
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /**
+         * Single entry point for the kill switch, used by both the app UI and the notification.
+         * Stops UI automation, halts (or resumes) the Termux bridge, and refreshes the notification.
+         */
+        fun setKilled(ctx: Context, killed: Boolean) {
+            isKilled.set(killed)
+            _killedState.value = killed
+            if (killed) VoleAccessibilityService.activeInstance?.abortPending()
+            val app = ctx.applicationContext as? VoleApp
+            if (app != null) {
+                scope.launch {
+                    if (killed) app.termux.killAll() else app.termux.resetKill()
+                }
+            }
+            start(ctx)
+        }
+
+        /** Starts (or refreshes) the persistent kill-switch notification. Safe to call repeatedly. */
+        fun start(ctx: Context) {
+            runCatching {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, KillSwitchService::class.java))
+            }
+        }
         const val CHANNEL_ID = "vole_kill_switch"
         const val NOTIF_ID = 4041
         const val ACTION_KILL = "com.aarush.vole.ACTION_KILL_ALL"

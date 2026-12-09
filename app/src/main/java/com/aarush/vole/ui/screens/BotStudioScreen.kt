@@ -29,7 +29,8 @@ fun BotStudioScreen(
     existing: BotEntity? = null,
     onBack: () -> Unit,
     onSave: (BotEntity) -> Unit,
-    onImportJson: (String) -> Unit
+    /** Returns an error message to show, or null when the import worked. */
+    onImportJson: (String) -> String?
 ) {
     val c = VoleThemeTokens.colors
     var name by remember { mutableStateOf(existing?.name ?: "") }
@@ -43,6 +44,9 @@ fun BotStudioScreen(
     var allowTermux by remember { mutableStateOf(existing?.allowTermux ?: true) }
     var allowAccessibility by remember { mutableStateOf(existing?.allowAccessibility ?: false) }
     var importBlob by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
+    // Termux CLI engines aren't wired up yet, so only offer engines that can actually answer.
+    val providerChoices = ProviderKind.entries.filter { it != ProviderKind.TERMUX_CLI || provider == ProviderKind.TERMUX_CLI }
 
     Column(
         modifier = Modifier
@@ -65,7 +69,7 @@ fun BotStudioScreen(
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Engine & model", style = MaterialTheme.typography.labelMedium, color = c.muted)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            ProviderKind.entries.forEach { kind ->
+            providerChoices.forEach { kind ->
                 val selected = provider == kind
                 OutlinedButton(
                     onClick = {
@@ -84,7 +88,7 @@ fun BotStudioScreen(
                 }
             }
         }
-        OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID or Termux CLI") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(value = modelId, onValueChange = { modelId = it }, label = { Text("Model ID") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Permissions & 3-layer access", style = MaterialTheme.typography.labelMedium, color = c.muted)
@@ -109,7 +113,9 @@ fun BotStudioScreen(
         Button(
             onClick = {
                 val safeName = name.trim().ifBlank { "Custom Bot" }
-                val safeHandle = handle.trim().lowercase().ifBlank { safeName.lowercase().filter { it.isLetterOrDigit() } }
+                // Handles are used as @mentions: keep them to lowercase letters, digits, _ and -.
+                val cleanHandle = handle.trim().removePrefix("@").lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+                val safeHandle = cleanHandle.ifBlank { safeName.lowercase().filter { it.isLetterOrDigit() } }.take(32)
                 onSave(
                     BotEntity(
                         id = existing?.id ?: "bot_${UUID.randomUUID().toString().take(8)}",
@@ -135,15 +141,16 @@ fun BotStudioScreen(
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Import from MausBot / Grok Bot JSON", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        OutlinedTextField(value = importBlob, onValueChange = { importBlob = it }, label = { Text("Paste grok-bot-export JSON") }, minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(value = importBlob, onValueChange = { importBlob = it; importError = null }, label = { Text("Paste grok-bot-export JSON") }, minLines = 2, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
         OutlinedButton(
-            onClick = { if (importBlob.isNotBlank()) onImportJson(importBlob) },
+            onClick = { if (importBlob.isNotBlank()) importError = onImportJson(importBlob) },
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, c.hairline)
         ) {
             Text("Import bot", color = c.ink)
         }
+        importError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
 }
 

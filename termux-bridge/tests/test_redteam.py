@@ -146,6 +146,17 @@ class RedTeamSecurityTests(unittest.TestCase):
         decision = evaluate_command("cat innocent.txt", self.ws)
         self.assertEqual(decision.tier, RiskTier.BLOCKED)
 
+    def test_nested_symlink_and_flag_path_escapes_blocked(self) -> None:
+        (self.ws / "lnk").symlink_to("/etc")
+        for cmd in ("cat lnk/passwd", "cat --file=/etc/passwd", "grep -r root lnk"):
+            decision = evaluate_command(cmd, self.ws)
+            self.assertEqual(decision.tier, RiskTier.BLOCKED, f"Escape not blocked: {cmd}")
+
+    def test_schemeless_curl_to_private_host_blocked(self) -> None:
+        for cmd in ("curl 192.168.1.1/admin", "wget 10.0.0.1", "curl 169.254.169.254/latest"):
+            decision = evaluate_command(cmd, self.ws)
+            self.assertEqual(decision.tier, RiskTier.BLOCKED, f"Bypass not blocked: {cmd}")
+
     def test_advanced_ssrf_bypasses_blocked(self) -> None:
         payloads = [
             "curl http://2130706433:8765/v1/health",

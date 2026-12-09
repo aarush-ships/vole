@@ -76,7 +76,7 @@ class QuotaGovernor(
                 )
             }
             if (openRouterToday < orHardLimit && openRouterMinute >= openRouterConfig.rpmCap) {
-                return RouteDecision.Backoff(6_000L, "OpenRouter per-minute rate limit reached; cooling down 6s.")
+                return RouteDecision.Backoff(6_000L, "OpenRouter per-minute rate limit reached. Wait a few seconds and send again.")
             }
             return RouteDecision.Exhausted("OpenRouter daily cap ($orHardLimit/day) reached and Gemini fallback unavailable.")
         }
@@ -88,7 +88,7 @@ class QuotaGovernor(
                 return RouteDecision.Proceed(ProviderKind.GEMINI_FREE, model)
             }
             // If primary Gemini model hits RPM, step down to flash-lite or wait briefly.
-            return RouteDecision.Backoff(4_500L, "Gemini free RPM cap (${geminiConfig.rpmCap}/min) hit; retrying after cooldown.")
+            return RouteDecision.Backoff(4_500L, "Gemini free RPM cap (${geminiConfig.rpmCap}/min) hit. Wait a few seconds and send again.")
         }
 
         if (hasOpenRouterKey && openRouterToday < openRouterConfig.dailyCap && openRouterMinute < openRouterConfig.rpmCap) {

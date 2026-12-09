@@ -110,6 +110,13 @@ def truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return f"{head}\n...[truncated {dropped} chars to preserve LLM quota]...\n{tail}"
 
 
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 class BridgeRuntime:
     def __init__(self, workspace_root: Path, secret: str) -> None:
         self.workspace_root = workspace_root.resolve()
@@ -152,7 +159,7 @@ class BridgeRuntime:
                 "argv": list(decision.argv),
             }
 
-        clamped_timeout = max(1, min(int(timeout_sec), MAX_TIMEOUT_SEC))
+        clamped_timeout = max(1, min(_safe_int(timeout_sec, 15), MAX_TIMEOUT_SEC))
         # Minimal scrubbed env so bridge secret never leaks into child processes.
         child_env = {
             "PATH": os.environ.get("PATH", "/data/data/com.termux/files/usr/bin:/usr/bin:/bin"),
@@ -210,9 +217,11 @@ class BridgeRuntime:
 
         results = []
         for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                return {"ok": False, "halted_at": idx, "error": "each batch step must be an object", "results": results}
             cmd = str(step.get("command", ""))
             on_error = str(step.get("on_error", "stop"))
-            timeout = int(step.get("timeout_sec", 15))
+            timeout = _safe_int(step.get("timeout_sec"), 15)
             res = self.run_command(cmd, approved=approved, timeout_sec=timeout)
             res["step_index"] = idx
             results.append(res)
@@ -325,7 +334,7 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
                 res = runtime.run_command(
                     raw_cmd=str(data.get("command", "")),
                     approved=bool(data.get("approved", False)),
-                    timeout_sec=int(data.get("timeout_sec", 15)),
+                    timeout_sec=_safe_int(data.get("timeout_sec"), 15),
                 )
                 self._send_json(HTTPStatus.OK, res)
                 return
@@ -342,7 +351,7 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
                 try:
                     res = runtime.list_workspace_files(str(data.get("path", ".")))
                     self._send_json(HTTPStatus.OK, res)
-                except PermissionError as exc:
+                except (PermissionError, OSError) as exc:
                     self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc)})
                 return
 

@@ -64,10 +64,24 @@ class VoleAccessibilityService : AccessibilityService() {
         if (KillSwitchService.isKilled.get()) return ToolExecResult(false, "Kill switch active")
         val root = rootInActiveWindow ?: return ToolExecResult(false, "No active window")
         val matches = root.findAccessibilityNodeInfosByText(query)
-        val target = matches.firstOrNull { it.isClickable } ?: matches.firstOrNull()?.parent
+        if (query.isBlank()) return ToolExecResult(false, "Missing label to tap")
+        // Labels are often on a child TextView; climb to the nearest clickable ancestor.
+        val target = matches.firstOrNull { it.isClickable }
+            ?: matches.firstNotNullOfOrNull { clickableAncestor(it) }
             ?: return ToolExecResult(false, "UI node not found: $query")
         val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         return ToolExecResult(ok, if (ok) "Tapped '$query'" else "Tap failed for '$query'")
+    }
+
+    private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node.parent
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur.isClickable) return cur
+            cur = cur.parent
+            depth++
+        }
+        return null
     }
 
     fun typeIntoFocused(text: String): ToolExecResult {
@@ -80,6 +94,32 @@ class VoleAccessibilityService : AccessibilityService() {
         }
         val ok = focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         return ToolExecResult(ok, if (ok) "Entered ${text.length} chars" else "Failed to set text")
+    }
+
+    fun scroll(direction: String): ToolExecResult {
+        if (KillSwitchService.isKilled.get()) return ToolExecResult(false, "Kill switch active")
+        val root = rootInActiveWindow ?: return ToolExecResult(false, "No active window")
+        val target = findFirstScrollable(root) ?: return ToolExecResult(false, "Nothing scrollable on screen")
+        val action = if (direction.lowercase().startsWith("back") || direction.lowercase() == "up") {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        }
+        val ok = target.performAction(action)
+        return ToolExecResult(ok, if (ok) "Scrolled ${if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) "forward" else "backward"}" else "Scroll failed")
+    }
+
+    private fun findFirstScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 400) {
+            val node = queue.removeFirst()
+            visited++
+            if (node.isScrollable) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return null
     }
 
     fun navigate(action: String): ToolExecResult {

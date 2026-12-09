@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -27,12 +28,30 @@ fun ChatScreen(
     bot: BotEntity,
     messages: List<MessageEntity>,
     approvals: List<ApprovalEntity>,
+    thinking: Boolean = false,
+    initialDraft: String? = null,
+    onDraftConsumed: () -> Unit = {},
     onBack: () -> Unit,
     onSend: (String) -> Unit,
     onApprove: (ApprovalEntity) -> Unit,
     onDeny: (ApprovalEntity) -> Unit
 ) {
     var draft by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    // Text shared from another app lands in the composer, ready to edit and send.
+    LaunchedEffect(initialDraft) {
+        if (initialDraft != null) {
+            draft = initialDraft
+            onDraftConsumed()
+        }
+    }
+
+    // Keep the newest message, approval or "thinking" row in view.
+    val totalRows = messages.size + approvals.size + if (thinking) 1 else 0
+    LaunchedEffect(totalRows) {
+        if (totalRows > 0) listState.animateScrollToItem(totalRows - 1)
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(VoleThemeTokens.colors.paper)) {
         Row(
@@ -53,6 +72,7 @@ fun ChatScreen(
         HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -87,6 +107,14 @@ fun ChatScreen(
             items(approvals, key = { it.id }, contentType = { "approval" }) { item ->
                 ApprovalCard(item, onAllow = { onApprove(item) }, onDeny = { onDeny(item) })
             }
+            if (thinking) {
+                item(key = "thinking", contentType = "thinking") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VoleThemeTokens.colors.muted)
+                        Text("${bot.name} is thinking…", style = MaterialTheme.typography.bodyMedium, color = VoleThemeTokens.colors.muted)
+                    }
+                }
+            }
         }
 
         Surface(
@@ -106,7 +134,7 @@ fun ChatScreen(
                     onValueChange = { draft = it },
                     placeholder = { Text("Message ${bot.name}…", color = VoleThemeTokens.colors.muted) },
                     modifier = Modifier.weight(1f),
-                    singleLine = true,
+                    maxLines = 4,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = VoleThemeTokens.colors.surface,
                         unfocusedContainerColor = VoleThemeTokens.colors.surface,
@@ -117,6 +145,7 @@ fun ChatScreen(
                     )
                 )
                 IconButton(
+                    enabled = !thinking,
                     onClick = {
                         val text = draft.trim()
                         if (text.isNotEmpty()) {

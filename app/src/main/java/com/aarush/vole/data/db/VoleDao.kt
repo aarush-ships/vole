@@ -35,11 +35,15 @@ interface VoleDao {
     @Insert
     suspend fun insertMessage(msg: MessageEntity): Long
 
-    @Query("SELECT * FROM approvals WHERE roomId = :roomId AND status = 'PENDING' ORDER BY createdAt DESC")
+    @Query("SELECT * FROM approvals WHERE roomId = :roomId AND status = 'PENDING' ORDER BY createdAt ASC")
     fun observePendingApprovals(roomId: String): Flow<List<ApprovalEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApproval(item: ApprovalEntity)
+
+    /** Flips PENDING -> APPROVED atomically; returns 0 if someone already handled it (double tap). */
+    @Query("UPDATE approvals SET status = 'APPROVED' WHERE id = :id AND status = 'PENDING'")
+    suspend fun claimApproval(id: String): Int
 
     @Query("UPDATE approvals SET status = :status WHERE id = :id")
     suspend fun setApprovalStatus(id: String, status: ApprovalStatus)

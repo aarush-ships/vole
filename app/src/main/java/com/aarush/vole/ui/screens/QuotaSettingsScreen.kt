@@ -1,6 +1,8 @@
 package com.aarush.vole.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -29,11 +31,15 @@ fun QuotaSettingsScreen(
     var gem by remember { mutableStateOf(initialGeminiKey) }
     var orKey by remember { mutableStateOf(initialOpenRouterKey) }
     var bridgeTok by remember { mutableStateOf(initialTermuxToken) }
+    var saved by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(VoleThemeTokens.colors.paper)
+            // Scrolls so the Save button stays reachable on small screens and with the keyboard open.
+            .verticalScroll(rememberScrollState())
+            .imePadding()
             .padding(horizontal = VoleTokens.PageMargin),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -84,7 +90,7 @@ fun QuotaSettingsScreen(
 
         OutlinedTextField(
             value = gem,
-            onValueChange = { gem = it },
+            onValueChange = { gem = it; saved = false },
             label = { Text("Gemini API Key") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
@@ -93,7 +99,7 @@ fun QuotaSettingsScreen(
         )
         OutlinedTextField(
             value = orKey,
-            onValueChange = { orKey = it },
+            onValueChange = { orKey = it; saved = false },
             label = { Text("OpenRouter API Key") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
@@ -102,7 +108,7 @@ fun QuotaSettingsScreen(
         )
         OutlinedTextField(
             value = bridgeTok,
-            onValueChange = { bridgeTok = it },
+            onValueChange = { bridgeTok = it; saved = false },
             label = { Text("Termux HMAC Secret") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
@@ -112,12 +118,19 @@ fun QuotaSettingsScreen(
 
         Spacer(Modifier.height(6.dp))
         Button(
-            onClick = { onSave(gem, orKey, bridgeTok) },
+            onClick = {
+                // Pasted keys often carry stray spaces or newlines, which break auth.
+                gem = gem.trim(); orKey = orKey.trim(); bridgeTok = bridgeTok.trim()
+                onSave(gem, orKey, bridgeTok)
+                saved = true
+            },
             modifier = Modifier.fillMaxWidth().height(52.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = VoleThemeTokens.colors.ink, contentColor = VoleThemeTokens.colors.paper)
         ) {
             Text("Save to vault", fontWeight = FontWeight.SemiBold)
         }
+        if (saved) Text("Saved.", style = MaterialTheme.typography.bodySmall, color = VoleThemeTokens.colors.muted)
+        Spacer(Modifier.height(16.dp))
     }
 }

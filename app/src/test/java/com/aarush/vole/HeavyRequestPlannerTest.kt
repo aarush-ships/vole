@@ -30,4 +30,16 @@ class HeavyRequestPlannerTest {
         assertTrue(payload.contains("[REDACTED_TAG]"))
         assertEquals(1, Regex("</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>").findAll(payload).count())
     }
+
+    @Test
+    fun keepsPlanWhenModelSendsNonStringArgs() {
+        val raw = """{"reply":"Alarm set","steps":[{"layer":"intent","tool":"set_alarm","args":{"hour":7,"minute":30,"label":null}}],"memoryPatch":["a","b","c","d","e"]}"""
+        val plan = HeavyRequestPlanner.parsePlan(raw)
+        assertEquals("Alarm set", plan.reply)
+        assertEquals(1, plan.steps.size)
+        assertEquals("7", plan.steps[0].args["hour"])
+        assertEquals("30", plan.steps[0].args["minute"])
+        assertEquals("", plan.steps[0].args["label"])
+        assertEquals(3, plan.memoryPatch.size)
+    }
 }

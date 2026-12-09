@@ -1,5 +1,6 @@
 package com.aarush.vole.tools
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -20,13 +21,24 @@ data class ToolExecResult(val ok: Boolean, val output: String)
 class AndroidIntentTools(private val ctx: Context) {
     private val workspaceDir = File(ctx.filesDir, "vole_workspace").apply { mkdirs() }
 
-    fun execute(tool: String, args: Map<String, String>): ToolExecResult = when (tool.lowercase()) {
+    // startActivity throws when no app handles the intent (e.g. no email client), so never let
+    // a single missing app crash Vole.
+    fun execute(tool: String, args: Map<String, String>): ToolExecResult = runCatching { dispatch(tool, args) }
+        .getOrElse { err ->
+            when (err) {
+                is ActivityNotFoundException -> ToolExecResult(false, "No app on this phone can handle $tool")
+                else -> ToolExecResult(false, "$tool failed: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
+
+    private fun dispatch(tool: String, args: Map<String, String>): ToolExecResult = when (tool.lowercase()) {
         "open_app" -> openApp(args["package"].orEmpty())
         "prefill_whatsapp" -> prefillWhatsApp(args["phone"].orEmpty(), args["text"].orEmpty())
         "prefill_sms" -> prefillSms(args["phone"].orEmpty(), args["text"].orEmpty())
         "prefill_email" -> prefillEmail(args["to"].orEmpty(), args["subject"].orEmpty(), args["body"].orEmpty())
         "set_alarm" -> setAlarm(args["hour"]?.toIntOrNull() ?: 7, args["minute"]?.toIntOrNull() ?: 0, args["label"].orEmpty())
         "add_calendar" -> addCalendarEvent(args["title"].orEmpty(), args["description"].orEmpty())
+        "clipboard_get" -> getClipboard()
         "clipboard_set" -> setClipboard(args["text"].orEmpty(), args["sensitive"] == "true")
         "workspace_write" -> writeScopedFile(args["name"].orEmpty(), args["content"].orEmpty())
         "workspace_read" -> readScopedFile(args["name"].orEmpty())
@@ -74,7 +86,7 @@ class AndroidIntentTools(private val ctx: Context) {
             .putExtra(AlarmClock.EXTRA_MESSAGE, label.ifBlank { "Vole Reminder" })
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(intent)
-        return ToolExecResult(true, "Scheduled alarm for %02d:%02d".format(hour, minute))
+        return ToolExecResult(true, "Scheduled alarm for %02d:%02d".format(hour.coerceIn(0, 23), minute.coerceIn(0, 59)))
     }
 
     private fun addCalendarEvent(title: String, desc: String): ToolExecResult {
@@ -99,10 +111,19 @@ class AndroidIntentTools(private val ctx: Context) {
         return ToolExecResult(true, "Copied ${text.length} chars to clipboard")
     }
 
+    private fun getClipboard(): ToolExecResult {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+            ?: return ToolExecResult(false, "Clipboard is empty or not readable right now")
+        return ToolExecResult(true, text.take(4_000))
+    }
+
     private fun resolveSafeFile(name: String): File? {
         if (name.isBlank() || name.contains("..") || name.startsWith("/")) return null
         val target = File(workspaceDir, name).canonicalFile
-        return if (target.path.startsWith(workspaceDir.canonicalPath)) target else null
+        val root = workspaceDir.canonicalFile
+        // Compare whole path segments so "vole_workspace2" doesn't pass as inside "vole_workspace".
+        return if (target.path.startsWith(root.path + File.separator)) target else null
     }
 
     private fun writeScopedFile(name: String, content: String): ToolExecResult {

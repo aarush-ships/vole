@@ -81,6 +81,11 @@ class LlmClients {
                 put("temperature", JsonPrimitive(0.2))
                 put("responseMimeType", JsonPrimitive("application/json"))
                 put("maxOutputTokens", JsonPrimitive(2048))
+                // 2.5 Flash models "think" by default and that counts against maxOutputTokens,
+                // which can leave the JSON reply empty or cut off. Flash allows turning it off.
+                if (safeModel.contains("flash")) {
+                    put("thinkingConfig", buildJsonObject { put("thinkingBudget", JsonPrimitive(0)) })
+                }
             })
         }
 
@@ -92,10 +97,17 @@ class LlmClients {
             .build()
 
         return executeAndExtract(req) { root ->
+            // Join every non-thought text part; the reply isn't always in parts[0].
             root["candidates"]?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("content")?.jsonObject
-                ?.get("parts")?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("text")?.jsonPrimitive?.content.orEmpty()
+                ?.get("parts")?.jsonArray
+                ?.mapNotNull { part ->
+                    val obj = part.jsonObject
+                    if (obj["thought"]?.jsonPrimitive?.content == "true") null
+                    else obj["text"]?.jsonPrimitive?.content
+                }
+                ?.joinToString("")
+                .orEmpty()
         }
     }
 
@@ -129,7 +141,7 @@ class LlmClients {
         val req = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
-            .header("HTTP-Referer", "https://github.com/aarushships/vole")
+            .header("HTTP-Referer", "https://github.com/aarush-ships/vole")
             .header("X-Title", "Vole Android Agent")
             .post(bodyObj.toString().toRequestBody(mediaJson))
             .build()
@@ -149,7 +161,8 @@ class LlmClients {
                 if (!resp.isSuccessful) {
                     return LlmCallResult(false, httpCode = resp.code, retryAfterSec = retry, error = "HTTP ${resp.code}: ${raw.take(240)}")
                 }
-                val parsed = json.parseToJsonElement(raw).jsonObject
+                val parsed = json.parseToJsonElement(raw) as? JsonObject
+                    ?: return LlmCallResult(false, httpCode = resp.code, error = "Unexpected response from model API")
                 val text = extractor(parsed)
                 if (text.isBlank()) LlmCallResult(false, httpCode = resp.code, error = "Empty model output")
                 else LlmCallResult(true, rawText = text, httpCode = resp.code)

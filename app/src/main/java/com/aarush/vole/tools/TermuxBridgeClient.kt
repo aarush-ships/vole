@@ -2,6 +2,9 @@ package com.aarush.vole.tools
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -55,7 +58,13 @@ class TermuxBridgeClient(
         return signedRequest("POST", "/v1/batch", payload)
     }
 
+    suspend fun listFiles(path: String): ToolExecResult =
+        signedRequest("POST", "/v1/files/list", buildJsonObject { put("path", JsonPrimitive(path.ifBlank { "." })) })
+
     suspend fun killAll(): ToolExecResult = signedRequest("POST", "/v1/kill", buildJsonObject {})
+
+    /** The bridge stays halted after /v1/kill until it's told to resume. */
+    suspend fun resetKill(): ToolExecResult = signedRequest("POST", "/v1/reset", buildJsonObject {})
 
     private suspend fun signedRequest(method: String, path: String, bodyObj: JsonObject?): ToolExecResult =
         withContext(Dispatchers.IO) {
@@ -79,7 +88,12 @@ class TermuxBridgeClient(
             runCatching {
                 http.newCall(builder.build()).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
-                    ToolExecResult(resp.isSuccessful, text.take(10_000))
+                    // The bridge answers 200 with {"ok": false} when a command fails or is
+                    // refused, so read that flag too, or failures look like successes.
+                    val bodyOk = runCatching {
+                        (Json.parseToJsonElement(text) as? JsonObject)?.get("ok")?.jsonPrimitive?.booleanOrNull
+                    }.getOrNull()
+                    ToolExecResult(resp.isSuccessful && bodyOk != false, text.take(10_000))
                 }
             }.getOrElse { err ->
                 ToolExecResult(false, "Termux bridge unreachable on 127.0.0.1:${portProvider()} (${err.message})")
