@@ -11,3 +11,8 @@
 __pycache__/
 *.pyc
 .vole_secret
+.env
+.env.local
+*.local.properties
+vole_keys.local.properties
+*secrets*

@@ -57,4 +57,26 @@ class QuotaGovernorTest {
         )
         assertTrue(route is RouteDecision.Backoff)
     }
+
+    @Test
+    fun multiRouterFailsOverToGroqWhenGeminiAndOpenRouterCapped() {
+        val route = governor.decideMultiRoute(
+            requestedProvider = ProviderKind.OPENROUTER_FREE,
+            requestedModel = "deepseek/deepseek-r1:free",
+            dailyCounts = mapOf(
+                ProviderKind.OPENROUTER_FREE to 50,
+                ProviderKind.GEMINI_FREE to 250,
+                ProviderKind.GROQ_FREE to 12
+            ),
+            minuteCounts = mapOf(ProviderKind.GROQ_FREE to 1),
+            availableProviders = setOf(
+                ProviderKind.OPENROUTER_FREE,
+                ProviderKind.GEMINI_FREE,
+                ProviderKind.GROQ_FREE,
+                ProviderKind.MISTRAL_FREE
+            )
+        ) as RouteDecision.Proceed
+        assertEquals(ProviderKind.GROQ_FREE, route.provider)
+        assertTrue(route.switchedFromFallback)
+    }
 }

@@ -1,3 +1,12 @@
+import java.util.Properties
+
+val localKeys = Properties().apply {
+    val f = rootProject.file("vole_keys.local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun keyProp(name: String): String =
+    (localKeys.getProperty(name) ?: "").trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,6 +26,14 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"${keyProp("GEMINI_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_OPENROUTER_KEY", "\"${keyProp("OPENROUTER_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_GROQ_KEY", "\"${keyProp("GROQ_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_MISTRAL_KEY", "\"${keyProp("MISTRAL_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_CHUTES_KEY", "\"${keyProp("CHUTES_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_COHERE_KEY", "\"${keyProp("COHERE_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_CLOUDFLARE_TOKEN", "\"${keyProp("CLOUDFLARE_API_TOKEN")}\"")
+        buildConfigField("String", "DEFAULT_CLOUDFLARE_ACCOUNT_ID", "\"${keyProp("CLOUDFLARE_ACCOUNT_ID")}\"")
     }
 
     buildTypes {

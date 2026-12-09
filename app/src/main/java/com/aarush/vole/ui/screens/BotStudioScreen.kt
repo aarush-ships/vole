@@ -16,20 +16,17 @@ import androidx.compose.ui.unit.dp
 import com.aarush.vole.data.db.BotEntity
 import com.aarush.vole.data.db.PermissionMode
 import com.aarush.vole.data.db.ProviderKind
+import com.aarush.vole.engine.QuotaGovernor
 import com.aarush.vole.ui.theme.VoleThemeTokens
 import com.aarush.vole.ui.theme.VoleTokens
 import java.util.UUID
 
-/**
- * Full MausBot-style Bot Customizer: create/edit persona, provider, model,
- * permission mode, and per-bot Layer 1/2/3 capabilities, or import JSON.
- */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BotStudioScreen(
     existing: BotEntity? = null,
     onBack: () -> Unit,
     onSave: (BotEntity) -> Unit,
-    /** Returns an error message to show, or null when the import worked. */
     onImportJson: (String) -> String?
 ) {
     val c = VoleThemeTokens.colors
@@ -45,7 +42,6 @@ fun BotStudioScreen(
     var allowAccessibility by remember { mutableStateOf(existing?.allowAccessibility ?: false) }
     var importBlob by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
-    // Termux CLI engines aren't wired up yet, so only offer engines that can actually answer.
     val providerChoices = ProviderKind.entries.filter { it != ProviderKind.TERMUX_CLI || provider == ProviderKind.TERMUX_CLI }
 
     Column(
@@ -68,23 +64,18 @@ fun BotStudioScreen(
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Engine & model", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             providerChoices.forEach { kind ->
                 val selected = provider == kind
                 OutlinedButton(
                     onClick = {
                         provider = kind
-                        modelId = when (kind) {
-                            ProviderKind.GEMINI_FREE -> "gemini-2.5-flash"
-                            ProviderKind.OPENROUTER_FREE -> "deepseek/deepseek-r1:free"
-                            ProviderKind.TERMUX_CLI -> "crush"
-                        }
+                        modelId = QuotaGovernor.defaultModelFor(kind)
                     },
-                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, if (selected) c.ink else c.hairline)
                 ) {
-                    Text(kind.name.substringBefore("_"), color = if (selected) c.ink else c.muted, fontFamily = FontFamily.Monospace)
+                    Text(QuotaGovernor.labelFor(kind), color = if (selected) c.ink else c.muted, fontFamily = FontFamily.Monospace)
                 }
             }
         }
@@ -113,7 +104,6 @@ fun BotStudioScreen(
         Button(
             onClick = {
                 val safeName = name.trim().ifBlank { "Custom Bot" }
-                // Handles are used as @mentions: keep them to lowercase letters, digits, _ and -.
                 val cleanHandle = handle.trim().removePrefix("@").lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
                 val safeHandle = cleanHandle.ifBlank { safeName.lowercase().filter { it.isLetterOrDigit() } }.take(32)
                 onSave(
@@ -124,7 +114,7 @@ fun BotStudioScreen(
                         roleTag = roleTag.trim().ifBlank { "Custom Agent" },
                         systemPrompt = systemPrompt.trim().ifBlank { "Helpful pocket assistant." },
                         provider = provider,
-                        modelId = modelId.trim().ifBlank { "gemini-2.5-flash" },
+                        modelId = modelId.trim().ifBlank { QuotaGovernor.defaultModelFor(provider) },
                         permissionMode = permMode,
                         allowIntents = allowIntents,
                         allowTermux = allowTermux,

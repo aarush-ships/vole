@@ -4,7 +4,16 @@ import androidx.room.Entity
 import androidx.room.Fts4
 import androidx.room.PrimaryKey
 
-enum class ProviderKind { GEMINI_FREE, OPENROUTER_FREE, TERMUX_CLI }
+enum class ProviderKind {
+    GEMINI_FREE,
+    OPENROUTER_FREE,
+    GROQ_FREE,
+    MISTRAL_FREE,
+    CHUTES_FREE,
+    COHERE_FREE,
+    CLOUDFLARE_FREE,
+    TERMUX_CLI
+}
 enum class PermissionMode { ASK_ALWAYS, AUTO_SAFE, READ_ONLY }
 enum class ApprovalStatus { PENDING, APPROVED, DENIED, EXPIRED }
 

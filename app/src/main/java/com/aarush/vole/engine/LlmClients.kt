@@ -4,7 +4,6 @@ import com.aarush.vole.data.db.ProviderKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -40,19 +39,74 @@ class LlmClients {
         modelId: String,
         apiKey: String,
         systemInstruction: String,
-        userPayload: String
+        userPayload: String,
+        accountId: String = ""
     ): LlmCallResult = withContext(Dispatchers.IO) {
         when (provider) {
             ProviderKind.GEMINI_FREE -> callGemini(modelId, apiKey, systemInstruction, userPayload)
-            ProviderKind.OPENROUTER_FREE -> callOpenRouter(modelId, apiKey, systemInstruction, userPayload)
+            ProviderKind.OPENROUTER_FREE -> callOpenAiCompatible(
+                endpoint = "https://openrouter.ai/api/v1/chat/completions",
+                providerLabel = "OpenRouter",
+                modelId = modelId,
+                apiKey = apiKey,
+                systemInstruction = systemInstruction,
+                userPayload = userPayload,
+                extraHeaders = mapOf(
+                    "HTTP-Referer" to "https://github.com/aarush-ships/vole",
+                    "X-Title" to "Vole Android Agent"
+                )
+            )
+            ProviderKind.GROQ_FREE -> callOpenAiCompatible(
+                endpoint = "https://api.groq.com/openai/v1/chat/completions",
+                providerLabel = "Groq",
+                modelId = modelId,
+                apiKey = apiKey,
+                systemInstruction = systemInstruction,
+                userPayload = userPayload
+            )
+            ProviderKind.MISTRAL_FREE -> callOpenAiCompatible(
+                endpoint = "https://api.mistral.ai/v1/chat/completions",
+                providerLabel = "Mistral",
+                modelId = modelId,
+                apiKey = apiKey,
+                systemInstruction = systemInstruction,
+                userPayload = userPayload
+            )
+            ProviderKind.CHUTES_FREE -> callOpenAiCompatible(
+                endpoint = "https://llm.chutes.ai/v1/chat/completions",
+                providerLabel = "Chutes",
+                modelId = modelId,
+                apiKey = apiKey,
+                systemInstruction = systemInstruction,
+                userPayload = userPayload
+            )
+            ProviderKind.COHERE_FREE -> callOpenAiCompatible(
+                endpoint = "https://api.cohere.ai/compatibility/v1/chat/completions",
+                providerLabel = "Cohere",
+                modelId = modelId,
+                apiKey = apiKey,
+                systemInstruction = systemInstruction,
+                userPayload = userPayload
+            )
+            ProviderKind.CLOUDFLARE_FREE -> {
+                val safeAcct = accountId.replace(Regex("[^A-Za-z0-9_-]"), "")
+                if (safeAcct.isBlank()) {
+                    LlmCallResult(false, httpCode = 400, error = "Missing Cloudflare Account ID in Vault")
+                } else {
+                    callOpenAiCompatible(
+                        endpoint = "https://api.cloudflare.com/client/v4/accounts/$safeAcct/ai/v1/chat/completions",
+                        providerLabel = "Cloudflare",
+                        modelId = modelId,
+                        apiKey = apiKey,
+                        systemInstruction = systemInstruction,
+                        userPayload = userPayload
+                    )
+                }
+            }
             ProviderKind.TERMUX_CLI -> LlmCallResult(false, error = "Termux CLI runs through TermuxBridgeClient.")
         }
     }
 
-    /**
-     * Gemini Free Tier REST call: keeps systemInstruction cleanly separated so Gemini
-     * implicit context caching reuses the static tool schema across turns.
-     */
     private fun callGemini(
         modelId: String,
         apiKey: String,
@@ -81,15 +135,12 @@ class LlmClients {
                 put("temperature", JsonPrimitive(0.2))
                 put("responseMimeType", JsonPrimitive("application/json"))
                 put("maxOutputTokens", JsonPrimitive(2048))
-                // 2.5 Flash models "think" by default and that counts against maxOutputTokens,
-                // which can leave the JSON reply empty or cut off. Flash allows turning it off.
                 if (safeModel.contains("flash")) {
                     put("thinkingConfig", buildJsonObject { put("thinkingBudget", JsonPrimitive(0)) })
                 }
             })
         }
 
-        // Send API key in header rather than URL query param so proxies/logs never capture it.
         val req = Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
@@ -97,7 +148,6 @@ class LlmClients {
             .build()
 
         return executeAndExtract(req) { root ->
-            // Join every non-thought text part; the reply isn't always in parts[0].
             root["candidates"]?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("content")?.jsonObject
                 ?.get("parts")?.jsonArray
@@ -111,17 +161,16 @@ class LlmClients {
         }
     }
 
-    /**
-     * OpenRouter Free Tier call: structured JSON mode so 1 request returns the full
-     * multi-step tool bundle instead of burning multiple calls from the 50/day cap.
-     */
-    private fun callOpenRouter(
+    private fun callOpenAiCompatible(
+        endpoint: String,
+        providerLabel: String,
         modelId: String,
         apiKey: String,
         systemInstruction: String,
-        userPayload: String
+        userPayload: String,
+        extraHeaders: Map<String, String> = emptyMap()
     ): LlmCallResult {
-        if (apiKey.isBlank()) return LlmCallResult(false, httpCode = 401, error = "Missing OpenRouter API key")
+        if (apiKey.isBlank()) return LlmCallResult(false, httpCode = 401, error = "Missing $providerLabel API key")
         val bodyObj = buildJsonObject {
             put("model", JsonPrimitive(modelId))
             put("temperature", JsonPrimitive(0.2))
@@ -138,15 +187,13 @@ class LlmClients {
             })
         }
 
-        val req = Request.Builder()
-            .url("https://openrouter.ai/api/v1/chat/completions")
+        val builder = Request.Builder()
+            .url(endpoint)
             .header("Authorization", "Bearer $apiKey")
-            .header("HTTP-Referer", "https://github.com/aarush-ships/vole")
-            .header("X-Title", "Vole Android Agent")
             .post(bodyObj.toString().toRequestBody(mediaJson))
-            .build()
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
 
-        return executeAndExtract(req) { root ->
+        return executeAndExtract(builder.build()) { root ->
             root["choices"]?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("message")?.jsonObject
                 ?.get("content")?.jsonPrimitive?.content.orEmpty()

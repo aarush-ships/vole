@@ -1,0 +1,10 @@
+# Optional: copy to vole_keys.local.properties (gitignored) if you want local builds
+# to pre-populate Vole's VaultStore when EncryptedSharedPreferences is empty.
+GEMINI_API_KEY=
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+MISTRAL_API_KEY=
+CHUTES_API_KEY=
+COHERE_API_KEY=
+CLOUDFLARE_API_TOKEN=
+CLOUDFLARE_ACCOUNT_ID=

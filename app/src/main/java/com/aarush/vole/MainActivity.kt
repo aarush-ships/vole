@@ -176,22 +176,22 @@ class MainActivity : ComponentActivity() {
                                             }
                                             val today = LocalDate.now().toString()
                                             val minute = System.currentTimeMillis() / 60_000L
-                                            val route = app.governor.decideRoute(
-                                                current.provider, current.modelId,
-                                                dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today),
-                                                dao.countMinuteRequests(ProviderKind.OPENROUTER_FREE, minute),
-                                                dao.countDailyRequests(ProviderKind.GEMINI_FREE, today),
-                                                dao.countMinuteRequests(ProviderKind.GEMINI_FREE, minute),
-                                                app.vault.geminiApiKey.isNotBlank(),
-                                                app.vault.openRouterApiKey.isNotBlank()
+                                            val availableProviders = app.vault.availableCloudProviders()
+                                            val dailyCounts = availableProviders.associateWith { dao.countDailyRequests(it, today) }
+                                            val minuteCounts = availableProviders.associateWith { dao.countMinuteRequests(it, minute) }
+                                            val route = app.governor.decideMultiRoute(
+                                                requestedProvider = current.provider,
+                                                requestedModel = current.modelId,
+                                                dailyCounts = dailyCounts,
+                                                minuteCounts = minuteCounts,
+                                                availableProviders = availableProviders
                                             )
                                             when (route) {
                                                 is RouteDecision.Exhausted -> botSays(
-                                                    if (!app.vault.hasAnyApiKey()) "Add a Gemini or OpenRouter API key in the Vault tab first." else route.reason
+                                                    if (!app.vault.hasAnyApiKey()) "Add at least one API key in the Vault tab first." else route.reason
                                                 )
                                                 is RouteDecision.Backoff -> botSays(route.reason)
                                                 is RouteDecision.Proceed -> {
-                                                    val key = if (route.provider == ProviderKind.GEMINI_FREE) app.vault.geminiApiKey else app.vault.openRouterApiKey
                                                     val fts = HeavyRequestPlanner.sanitizeFtsQuery(prompt)
                                                     val facts = if (fts.isNotBlank()) runCatching { dao.searchMemory(current.id, fts) }.getOrDefault(emptyList()) else emptyList()
                                                     // Drop the newest row (the prompt we just saved) so it isn't sent twice.
@@ -201,12 +201,19 @@ class MainActivity : ComponentActivity() {
                                                     var activeProvider = route.provider
                                                     var activeModel = route.modelId
                                                     var advisory = route.advisory
-                                                    var resp = app.llm.callHeavy(activeProvider, activeModel, key, sys, payload)
-                                                    if (!resp.ok && resp.httpCode == 429 && activeProvider == ProviderKind.OPENROUTER_FREE && app.vault.geminiApiKey.isNotBlank()) {
-                                                        activeProvider = ProviderKind.GEMINI_FREE
-                                                        activeModel = QuotaGovernor.GEMINI_FREE_DEFAULT.defaultModel
-                                                        advisory = "OpenRouter returned 429; automatically retried on Gemini Free Tier."
-                                                        resp = app.llm.callHeavy(activeProvider, activeModel, app.vault.geminiApiKey, sys, payload)
+                                                    var resp = app.llm.callHeavy(activeProvider, activeModel, app.vault.keyFor(activeProvider), sys, payload, app.vault.cloudflareAccountId)
+                                                    if (!resp.ok && (resp.httpCode == 429 || resp.httpCode in 500..504)) {
+                                                        for (fallback in app.governor.runtimeFailoverCandidates(activeProvider, availableProviders)) {
+                                                            val nextModel = QuotaGovernor.defaultModelFor(fallback)
+                                                            val attempt = app.llm.callHeavy(fallback, nextModel, app.vault.keyFor(fallback), sys, payload, app.vault.cloudflareAccountId)
+                                                            if (attempt.ok) {
+                                                                advisory = "${QuotaGovernor.labelFor(activeProvider)} returned HTTP ${resp.httpCode}; failed over to ${QuotaGovernor.labelFor(fallback)}."
+                                                                activeProvider = fallback
+                                                                activeModel = nextModel
+                                                                resp = attempt
+                                                                break
+                                                            }
+                                                        }
                                                     }
                                                     if (!resp.ok) {
                                                         val errText = if (resp.httpCode == 429) {
@@ -319,16 +326,10 @@ class MainActivity : ComponentActivity() {
                                 else -> QuotaSettingsScreen(
                                     openRouterUsed = orUsed,
                                     geminiUsed = gemUsed,
-                                    initialGeminiKey = app.vault.geminiApiKey,
-                                    initialOpenRouterKey = app.vault.openRouterApiKey,
-                                    initialTermuxToken = app.vault.termuxSecret,
+                                    vault = app.vault,
                                     themeMode = themeMode,
                                     onThemeChange = { next -> themeMode = next; app.vault.themeMode = next.name }
-                                ) { g, o, t ->
-                                    app.vault.geminiApiKey = g
-                                    app.vault.openRouterApiKey = o
-                                    app.vault.termuxSecret = t
-                                }
+                                )
                             }
                         }
                     }

@@ -32,24 +32,19 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 
         for (routine in routines) {
             val bot = dao.getBot(routine.botId) ?: continue
-            val orToday = dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, dayKey)
-            val orMin = dao.countMinuteRequests(ProviderKind.OPENROUTER_FREE, minuteBucket)
-            val gemToday = dao.countDailyRequests(ProviderKind.GEMINI_FREE, dayKey)
-            val gemMin = dao.countMinuteRequests(ProviderKind.GEMINI_FREE, minuteBucket)
-
-            val route = governor.decideRoute(
+            val available = vault.availableCloudProviders()
+            val dailyCounts = available.associateWith { dao.countDailyRequests(it, dayKey) }
+            val minuteCounts = available.associateWith { dao.countMinuteRequests(it, minuteBucket) }
+            val route = governor.decideMultiRoute(
                 requestedProvider = bot.provider,
                 requestedModel = bot.modelId,
-                openRouterToday = orToday,
-                openRouterMinute = orMin,
-                geminiToday = gemToday,
-                geminiMinute = gemMin,
-                hasGeminiKey = vault.geminiApiKey.isNotBlank(),
-                hasOpenRouterKey = vault.openRouterApiKey.isNotBlank()
+                dailyCounts = dailyCounts,
+                minuteCounts = minuteCounts,
+                availableProviders = available
             )
             if (route !is RouteDecision.Proceed) continue
 
-            val key = if (route.provider == ProviderKind.GEMINI_FREE) vault.geminiApiKey else vault.openRouterApiKey
+            val key = vault.keyFor(route.provider)
             val sys = HeavyRequestPlanner.buildSystemInstruction(
                 botName = bot.name,
                 botPersona = bot.systemPrompt,
@@ -62,7 +57,7 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 recalledFacts = emptyList(),
                 recentHistory = emptyList()
             )
-            val res = clients.callHeavy(route.provider, route.modelId, key, sys, payload)
+            val res = clients.callHeavy(route.provider, route.modelId, key, sys, payload, vault.cloudflareAccountId)
             if (res.ok) {
                 val plan = HeavyRequestPlanner.parsePlan(res.rawText)
                 dao.logQuota(
