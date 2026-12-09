@@ -43,7 +43,13 @@ class LlmClients {
         accountId: String = ""
     ): LlmCallResult = withContext(Dispatchers.IO) {
         when (provider) {
-            ProviderKind.GEMINI_FREE -> callGemini(modelId, apiKey, systemInstruction, userPayload)
+            ProviderKind.GEMINI_FREE -> {
+                val safeGeminiModel = when (modelId.removePrefix("models/")) {
+                    "gemini-2.5-flash-lite" -> "gemini-3.5-flash-lite"
+                    else -> modelId.removePrefix("models/")
+                }
+                callGemini(safeGeminiModel, apiKey, systemInstruction, userPayload)
+            }
             ProviderKind.OPENROUTER_FREE -> callOpenAiCompatible(
                 endpoint = "https://openrouter.ai/api/v1/chat/completions",
                 providerLabel = "OpenRouter",

@@ -198,7 +198,7 @@ class QuotaGovernor(
             rpmCap = 10,
             softReserve = 20,
             defaultModel = "gemini-2.5-flash",
-            fallbackModels = listOf("gemini-2.5-flash-lite")
+            fallbackModels = listOf("gemini-3.5-flash-lite")
         )
 
         val GROQ_FREE_DEFAULT = ProviderQuotaConfig(

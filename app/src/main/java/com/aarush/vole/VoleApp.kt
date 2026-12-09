@@ -33,6 +33,10 @@ class VoleApp : Application() {
 
     private suspend fun seedDefaultRoster() {
         val dao = db.dao()
+        val existingPilot = dao.getBot("bot_pilot")
+        if (existingPilot != null && existingPilot.modelId == "gemini-2.5-flash-lite") {
+            dao.upsertBot(existingPilot.copy(modelId = "gemini-3.5-flash-lite"))
+        }
         if (dao.getBot("bot_shell") != null) return
 
         val defaults = listOf(
@@ -56,7 +60,7 @@ class VoleApp : Application() {
                 roleTag = "Phone UI & Intents",
                 systemPrompt = "Fast Android phone operator. Prefer Layer 1 Intents before touching Accessibility UI automation.",
                 provider = ProviderKind.GEMINI_FREE,
-                modelId = "gemini-2.5-flash-lite",
+                modelId = "gemini-3.5-flash-lite",
                 permissionMode = PermissionMode.ASK_ALWAYS,
                 allowIntents = true,
                 allowTermux = false,
