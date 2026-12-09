@@ -82,7 +82,10 @@ CRITICAL QUOTA PROTOCOL (ONE HEAVY REQUEST):
         """.trimIndent()
     }
 
-    fun compressHistoryLocally(messages: List<Pair<String, String>>): String {
+    fun compressHistoryLocally(
+        messages: List<Pair<String, String>>,
+        maxChars: Int = MAX_HISTORY_CHARS
+    ): String {
         if (messages.isEmpty()) return ""
         val kept = mutableListOf<String>()
         var totalChars = 0
@@ -90,7 +93,7 @@ CRITICAL QUOTA PROTOCOL (ONE HEAVY REQUEST):
             val clean = body.replace(Regex("\\s+"), " ").take(420)
             val line = "$sender: $clean"
             val added = line.length + if (kept.isEmpty()) 0 else 1
-            if (totalChars + added > MAX_HISTORY_CHARS) break
+            if (totalChars + added > maxChars) break
             kept += line
             totalChars += added
         }
