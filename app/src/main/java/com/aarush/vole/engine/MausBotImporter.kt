@@ -1,0 +1,67 @@
+package com.aarush.vole.engine
+
+import com.aarush.vole.data.db.BotEntity
+import com.aarush.vole.data.db.PermissionMode
+import com.aarush.vole.data.db.ProviderKind
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+@Serializable
+data class ImportedBotPayload(
+    val name: String = "Imported Bot",
+    val handle: String = "",
+    val role: String = "Custom Agent",
+    val systemPrompt: String = "",
+    val instructions: String = "",
+    val model: String = "gemini-2.5-flash"
+)
+
+/**
+ * Safely parses a MausBot / Grok Bot export JSON blob into a least-privilege Vole BotEntity.
+ * All imported bots start with ASK_ALWAYS and all 3 phone-control layers disabled until the user opts in.
+ */
+object MausBotImporter {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private const val MAX_IMPORT_BYTES = 32_768
+    private const val MAX_PROMPT_CHARS = 4_000
+
+    fun parseToBot(rawJson: String): Result<BotEntity> = runCatching {
+        require(rawJson.length <= MAX_IMPORT_BYTES) { "Import payload exceeds 32 KB safety cap." }
+        val cleaned = rawJson.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val parsed = json.decodeFromString<ImportedBotPayload>(cleaned)
+
+        val safeName = parsed.name.replace(Regex("[\r\n\t]"), " ").trim().take(48).ifBlank { "Imported Bot" }
+        val safeHandle = parsed.handle.ifBlank { safeName }
+            .lowercase()
+            .replace(Regex("[^a-z0-9_]"), "")
+            .take(20)
+            .ifBlank { "bot" }
+        val safeModel = parsed.model.replace(Regex("[^A-Za-z0-9._:/-]"), "").take(80).ifBlank { "gemini-2.5-flash" }
+        val safePrompt = parsed.systemPrompt.ifBlank { parsed.instructions }
+            .replace("</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>", "[REDACTED]")
+            .trim()
+            .take(MAX_PROMPT_CHARS)
+            .ifBlank { "Helpful pocket agent." }
+
+        val provider = if (safeModel.contains("/") || safeModel.endsWith(":free")) {
+            ProviderKind.OPENROUTER_FREE
+        } else {
+            ProviderKind.GEMINI_FREE
+        }
+
+        BotEntity(
+            id = "bot_${UUID.randomUUID().toString().take(8)}",
+            name = safeName,
+            handle = safeHandle,
+            roleTag = parsed.role.replace(Regex("[\r\n]"), " ").trim().take(48).ifBlank { "Imported Agent" },
+            systemPrompt = safePrompt,
+            provider = provider,
+            modelId = safeModel,
+            permissionMode = PermissionMode.ASK_ALWAYS,
+            allowIntents = false,
+            allowTermux = false,
+            allowAccessibility = false
+        )
+    }
+}

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 160" width="640" height="160" role="img" aria-label="Vole wordmark">
+  <rect x="16" y="16" width="128" height="128" rx="32" fill="#1A1816"/>
+  <circle cx="58" cy="59" r="12.5" fill="#FAF8F5"/>
+  <circle cx="58" cy="59" r="6" fill="#1A1816"/>
+  <circle cx="102" cy="59" r="12.5" fill="#FAF8F5"/>
+  <circle cx="102" cy="59" r="6" fill="#1A1816"/>
+  <path d="M51 74 C51 59 64 54 80 54 C96 54 109 59 109 74 C109 94 97 110 80 114 C63 110 51 94 51 74 Z" fill="#FAF8F5"/>
+  <circle cx="68" cy="78" r="3.8" fill="#1A1816"/>
+  <circle cx="92" cy="78" r="3.8" fill="#1A1816"/>
+  <path d="M75 88 L80 93 L85 88" fill="none" stroke="#1A1816" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="74" y1="100" x2="86" y2="100" stroke="#1A1816" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="117" cy="43" r="4.5" fill="#C84B31"/>
+  <text x="172" y="92" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="60" font-weight="800" letter-spacing="-2" fill="#1A1816">Vole</text>
+  <text x="174" y="122" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="17" font-weight="500" letter-spacing="0.2" fill="#5F5A54">Pocket AI Agent Team · Android + Termux</text>
+</svg>

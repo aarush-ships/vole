@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Vole</string>
+    <string name="accessibility_service_label">Vole Phone Control</string>
+    <string name="accessibility_service_desc">Lets approved Vole bots inspect on-screen UI elements and tap, scroll, or type on your behalf. Protected by Allow/Deny cards and a persistent Kill Switch.</string>
+</resources>

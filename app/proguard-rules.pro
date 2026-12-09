@@ -1,0 +1,4 @@
+-keepattributes *Annotation*, InnerClasses
+-dontwarn kotlinx.serialization.**
+-keep class com.aarush.vole.engine.** { *; }
+-keep class com.aarush.vole.data.db.** { *; }
