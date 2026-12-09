@@ -1,31 +1,50 @@
 package com.aarush.vole.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aarush.vole.data.db.ApprovalEntity
 import com.aarush.vole.data.db.BotEntity
 import com.aarush.vole.data.db.MessageEntity
-import androidx.compose.ui.text.font.FontFamily
+import com.aarush.vole.data.db.RoomEntity
 import com.aarush.vole.engine.HeavyRequestPlanner
 import com.aarush.vole.ui.components.AnswerCard
 import com.aarush.vole.ui.components.ApprovalCard
 import com.aarush.vole.ui.components.ArtifactCard
 import com.aarush.vole.ui.theme.VoleThemeTokens
 import com.aarush.vole.ui.theme.VoleTokens
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(
@@ -33,6 +52,21 @@ fun ChatScreen(
     messages: List<MessageEntity>,
     approvals: List<ApprovalEntity>,
     thinking: Boolean = false,
+    hasGroqKey: Boolean = false,
+    isRecording: Boolean = false,
+    isTranscribing: Boolean = false,
+    voiceError: String? = null,
+    onDismissVoiceError: () -> Unit = {},
+    onToggleWhisperMic: ((String) -> Unit) -> Unit = {},
+    onCancelRecording: () -> Unit = {},
+    headerTitle: String = bot.name,
+    headerSubtitle: String = "${bot.modelId} · 1-heavy-request",
+    memberHandles: List<String> = emptyList(),
+    activeRoomId: String = "",
+    historyRooms: List<RoomEntity> = emptyList(),
+    onSelectRoom: (RoomEntity) -> Unit = {},
+    onNewChat: () -> Unit = {},
+    onEdit: (() -> Unit)? = null,
     initialDraft: String? = null,
     onDraftConsumed: () -> Unit = {},
     onBack: () -> Unit,
@@ -40,163 +74,406 @@ fun ChatScreen(
     onApprove: (ApprovalEntity) -> Unit,
     onDeny: (ApprovalEntity) -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    val c = VoleThemeTokens.colors
+    val draftsByRoom = remember { mutableStateMapOf<String, String>() }
+    val draft = draftsByRoom[activeRoomId].orEmpty()
+    fun updateDraft(next: String) {
+        draftsByRoom[activeRoomId] = next
+    }
+    fun appendSpoken(spoken: String) {
+        val clean = spoken.trim()
+        if (clean.isEmpty()) return
+        val current = draftsByRoom[activeRoomId].orEmpty()
+        draftsByRoom[activeRoomId] = if (current.isBlank()) clean else "${current.trimEnd()} $clean"
+    }
 
-    // Text shared from another app lands in the composer, ready to edit and send.
-    LaunchedEffect(initialDraft) {
+    var localVoiceError by remember { mutableStateOf<String?>(null) }
+    val activeVoiceError = voiceError ?: localVoiceError
+
+    val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
+    val crispShape = RoundedCornerShape(VoleTokens.RadiusControl)
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+            appendSpoken(spoken)
+        }
+    }
+
+    BackHandler(enabled = drawerState.isOpen) {
+        drawerScope.launch { drawerState.close() }
+    }
+
+    LaunchedEffect(initialDraft, activeRoomId) {
         if (initialDraft != null) {
-            draft = initialDraft
+            updateDraft(initialDraft)
             onDraftConsumed()
         }
     }
 
-    // Keep the newest message, approval or "thinking" row in view.
     val totalRows = messages.size + approvals.size + if (thinking) 1 else 0
+    LaunchedEffect(activeRoomId) {
+        if (totalRows > 0) listState.scrollToItem(totalRows - 1)
+    }
     LaunchedEffect(totalRows) {
         if (totalRows > 0) listState.animateScrollToItem(totalRows - 1)
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(VoleThemeTokens.colors.paper)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = VoleThemeTokens.colors.ink)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(bot.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = VoleThemeTokens.colors.ink)
-                Text("${bot.modelId} · 1-heavy-request", style = MaterialTheme.typography.bodySmall, color = VoleThemeTokens.colors.muted)
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerContainerColor = c.paper,
+                modifier = Modifier.width(300.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Chat History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.ink)
+                        TextButton(onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            onBack()
+                        }) {
+                            Text("Roster", color = c.muted)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            onNewChat()
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = crispShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = c.ink, contentColor = c.paper)
+                    ) {
+                        Text("+ New chat", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+                    if (historyRooms.isEmpty()) {
+                        Text(
+                            "No saved chats yet. Start typing or tap + New chat.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.muted
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(historyRooms, key = { it.id }) { room ->
+                                val isCurrent = room.id == activeRoomId
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .border(1.dp, if (isCurrent) c.ink else c.hairline, crispShape)
+                                        .clickable {
+                                            drawerScope.launch { drawerState.close() }
+                                            onSelectRoom(room)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (room.isGroup) "# ${room.title}" else room.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = c.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (room.lastPreview.isNotBlank()) {
+                                        Text(
+                                            text = room.lastPreview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = c.muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
-
-        LazyColumn(
-            state = listState,
+    ) {
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = VoleTokens.PageMargin),
-            contentPadding = PaddingValues(vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .fillMaxSize()
+                .background(c.paper)
+                .imePadding()
         ) {
-            items(messages, key = { it.id }, contentType = { if (it.isUser) "user" else "bot" }) { msg ->
-                if (msg.isUser) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = VoleThemeTokens.colors.surfaceSubtle,
-                            modifier = Modifier.widthIn(max = 280.dp)
-                        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(onClick = { drawerScope.launch { drawerState.open() } }) {
+                    Icon(Icons.Outlined.Menu, contentDescription = "Chat history", tint = c.ink)
+                }
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = c.ink)
+                }
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Text(headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(headerSubtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = onNewChat) {
+                    Icon(Icons.Outlined.AddComment, contentDescription = "New chat", tint = c.accent)
+                }
+                if (onEdit != null) {
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Outlined.Edit, contentDescription = "Edit agent", tint = c.muted)
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = VoleTokens.PageMargin),
+                contentPadding = PaddingValues(vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                items(
+                    items = messages,
+                    key = { it.id },
+                    contentType = {
+                        when {
+                            it.isUser -> "user"
+                            it.senderName == "Tool Output" -> "tool_output"
+                            else -> "bot"
+                        }
+                    }
+                ) { msg ->
+                    if (msg.isUser) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Surface(
+                                color = c.surfaceSubtle,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.widthIn(max = 280.dp)
+                            ) {
+                                Text(
+                                    text = msg.body,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = c.ink,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    } else if (msg.senderName == "Tool Output") {
+                        val lines = msg.body.lines()
+                        val title = lines.firstOrNull().orEmpty().ifBlank { "Tool Output" }
+                        val bodyText = lines.drop(1).joinToString("\n").ifBlank { msg.body }
+                        ArtifactCard(
+                            title = title,
+                            subtitle = "Local tool result",
+                            content = bodyText
+                        )
+                    } else {
+                        val choices = remember(msg.id, msg.planJson) {
+                            msg.planJson?.let { HeavyRequestPlanner.parsePlan(it).choices }.orEmpty()
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = msg.senderName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.muted
+                            )
                             Text(
                                 text = msg.body,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = VoleThemeTokens.colors.ink,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                color = c.ink
                             )
-                        }
-                    }
-                } else if (msg.senderName == "Tool Output") {
-                    var expanded by remember(msg.id) { mutableStateOf(false) }
-                    val lines = msg.body.lines()
-                    val header = lines.firstOrNull().orEmpty().ifBlank { "Tool Output" }
-                    val detail = lines.drop(1).joinToString("\n").trim()
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        ArtifactCard(
-                            fileName = header,
-                            summary = if (expanded) "Tap to collapse output" else detail.lineSequence().firstOrNull().orEmpty().take(90).ifBlank { "Completed" },
-                            onOpen = { expanded = !expanded }
-                        )
-                        if (expanded && detail.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = VoleThemeTokens.colors.surfaceSubtle,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
-                            ) {
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = VoleThemeTokens.colors.ink,
-                                    modifier = Modifier.padding(14.dp)
+                            if (choices.isNotEmpty() && msg.id == messages.lastOrNull()?.id) {
+                                AnswerCard(
+                                    question = "Choose a quick reply",
+                                    options = choices,
+                                    enabled = !thinking,
+                                    onSelect = onSend
                                 )
                             }
                         }
                     }
-                } else {
-                    // Bot prose rests directly on the warm paper canvas — zero box clutter.
-                    val choices = remember(msg.id, msg.planJson) {
-                        msg.planJson?.let { HeavyRequestPlanner.parsePlan(it).choices }.orEmpty()
+                }
+                items(approvals, key = { it.id }, contentType = { "approval" }) { item ->
+                    ApprovalCard(item, onAllow = { onApprove(item) }, onDeny = { onDeny(item) })
+                }
+                if (thinking) {
+                    item(key = "thinking", contentType = "thinking") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.muted)
+                            Text("$headerTitle is thinking…", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                        }
                     }
-                    val isLatestMsg = messages.lastOrNull()?.id == msg.id
-                    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(msg.senderName, style = MaterialTheme.typography.labelSmall, color = VoleThemeTokens.colors.muted, fontWeight = FontWeight.SemiBold)
-                        Text(msg.body, style = MaterialTheme.typography.bodyLarge, color = VoleThemeTokens.colors.ink)
-                        if (isLatestMsg && choices.isNotEmpty() && !thinking) {
-                            AnswerCard(
-                                question = "Choose a quick reply",
-                                options = choices,
-                                onSelect = onSend
+                }
+            }
+
+            if (activeVoiceError != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = VoleTokens.PageMargin, vertical = 4.dp)
+                        .border(1.dp, c.danger, crispShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = activeVoiceError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.danger,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    IconButton(
+                        onClick = {
+                            localVoiceError = null
+                            onDismissVoiceError()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = c.danger, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            if (memberHandles.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = VoleTokens.PageMargin, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    (memberHandles + "all").forEach { handle ->
+                        OutlinedButton(
+                            onClick = {
+                                val token = "@$handle "
+                                if (!draft.contains(token, ignoreCase = true)) {
+                                    updateDraft(if (draft.isBlank()) token else "${draft.trimEnd()} $token")
+                                }
+                            },
+                            shape = crispShape,
+                            border = BorderStroke(1.dp, c.hairline),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("@$handle", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = c.ink)
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                color = c.surface,
+                border = BorderStroke(1.dp, if (isRecording) c.danger else c.hairline),
+                shape = RoundedCornerShape(VoleTokens.RadiusCard),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = VoleTokens.PageMargin, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = draft,
+                        onValueChange = { updateDraft(it) },
+                        placeholder = {
+                            Text(
+                                when {
+                                    isRecording -> "Listening (Groq Whisper)… tap stop"
+                                    isTranscribing -> "Transcribing audio…"
+                                    else -> "Message $headerTitle…"
+                                },
+                                color = if (isRecording) c.danger else c.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        maxLines = 4,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = c.surface,
+                            unfocusedContainerColor = c.surface,
+                            focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            focusedTextColor = c.ink,
+                            unfocusedTextColor = c.ink
+                        )
+                    )
+                    if (isRecording) {
+                        IconButton(onClick = onCancelRecording) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Cancel recording", tint = c.muted)
+                        }
+                    }
+                    if (isTranscribing) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = c.accent)
+                        }
+                    } else {
+                        IconButton(
+                            enabled = !thinking,
+                            onClick = {
+                                localVoiceError = null
+                                onDismissVoiceError()
+                                if (hasGroqKey) {
+                                    onToggleWhisperMic { spoken -> appendSpoken(spoken) }
+                                } else {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to $headerTitle")
+                                    }
+                                    runCatching { voiceLauncher.launch(intent) }.onFailure {
+                                        localVoiceError = "No system speech recognizer found. Add a Groq key in Vault for Whisper."
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (isRecording) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                                contentDescription = if (isRecording) "Stop recording" else if (hasGroqKey) "Whisper voice input" else "System voice input",
+                                tint = if (isRecording) c.danger else c.muted
                             )
                         }
                     }
-                }
-            }
-            items(approvals, key = { it.id }, contentType = { "approval" }) { item ->
-                ApprovalCard(item, onAllow = { onApprove(item) }, onDeny = { onDeny(item) })
-            }
-            if (thinking) {
-                item(key = "thinking", contentType = "thinking") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = VoleThemeTokens.colors.muted)
-                        Text("${bot.name} is thinking…", style = MaterialTheme.typography.bodyMedium, color = VoleThemeTokens.colors.muted)
-                    }
-                }
-            }
-        }
-
-        Surface(
-            color = VoleThemeTokens.colors.surface,
-            border = BorderStroke(1.dp, VoleThemeTokens.colors.hairline),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = VoleTokens.PageMargin, vertical = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Message ${bot.name}…", color = VoleThemeTokens.colors.muted) },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = VoleThemeTokens.colors.surface,
-                        unfocusedContainerColor = VoleThemeTokens.colors.surface,
-                        focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                        unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                        focusedTextColor = VoleThemeTokens.colors.ink,
-                        unfocusedTextColor = VoleThemeTokens.colors.ink
-                    )
-                )
-                IconButton(
-                    enabled = !thinking,
-                    onClick = {
-                        val text = draft.trim()
-                        if (text.isNotEmpty()) {
-                            draft = ""
-                            onSend(text)
+                    IconButton(
+                        enabled = !thinking && !isRecording && !isTranscribing && draft.isNotBlank(),
+                        onClick = {
+                            val text = draft.trim()
+                            if (text.isNotEmpty()) {
+                                updateDraft("")
+                                onSend(text)
+                            }
                         }
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.Send,
+                            contentDescription = "Send",
+                            tint = if (!thinking && !isRecording && !isTranscribing && draft.isNotBlank()) c.ink else c.hairline
+                        )
                     }
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send", tint = VoleThemeTokens.colors.ink)
                 }
             }
         }

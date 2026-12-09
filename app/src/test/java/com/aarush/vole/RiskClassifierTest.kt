@@ -5,12 +5,14 @@ import com.aarush.vole.engine.PlannedStep
 import com.aarush.vole.tools.KillSwitchService
 import com.aarush.vole.tools.RiskClassifier
 import com.aarush.vole.tools.ToolRisk
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
 class RiskClassifierTest {
     @Before
+    @After
     fun resetKill() {
         KillSwitchService.isKilled.set(false)
     }

@@ -2,6 +2,12 @@ package com.aarush.vole.engine
 
 import com.aarush.vole.data.db.ProviderKind
 
+data class ModelOption(
+    val id: String,
+    val label: String,
+    val note: String
+)
+
 data class ProviderQuotaConfig(
     val dailyCap: Int,
     val rpmCap: Int,
@@ -86,34 +92,44 @@ class QuotaGovernor(
         val primaryToday = dailyCounts[requestedProvider] ?: 0
         val primaryMinute = minuteCounts[requestedProvider] ?: 0
         val primarySoft = (primaryCfg.dailyCap - primaryCfg.softReserve).coerceAtLeast(1)
+        val normalizedModel = LlmClients.normalizeModelId(requestedProvider, requestedModel)
 
         if (requestedProvider in availableProviders &&
             primaryToday < primaryCfg.dailyCap &&
             primaryMinute < primaryCfg.rpmCap
         ) {
-            val note = if (requestedProvider == ProviderKind.OPENROUTER_FREE && primaryToday >= primarySoft) {
-                "OpenRouter free quota at $primaryToday/${primaryCfg.dailyCap} today; batching aggressively."
+            val note = if (primaryCfg.softReserve > 0 && primaryToday >= primarySoft) {
+                "${labelFor(requestedProvider)} free quota at $primaryToday/${primaryCfg.dailyCap} today; batching aggressively."
             } else null
             return RouteDecision.Proceed(
                 provider = requestedProvider,
-                modelId = requestedModel.ifBlank { primaryCfg.defaultModel },
+                modelId = normalizedModel,
                 advisory = note
             )
         }
 
-        // Fail over across every other configured cloud provider with remaining quota.
+        var rpmLimitedCandidate: Pair<ProviderKind, ProviderQuotaConfig>? = null
         for (candidate in FAILOVER_ORDER) {
             if (candidate == requestedProvider || candidate !in availableProviders) continue
             val cfg = configFor(candidate)
             val usedDay = dailyCounts[candidate] ?: 0
             val usedMin = minuteCounts[candidate] ?: 0
-            if (usedDay < cfg.dailyCap && usedMin < cfg.rpmCap) {
-                return RouteDecision.Proceed(
-                    provider = candidate,
-                    modelId = cfg.defaultModel,
-                    switchedFromFallback = true,
-                    advisory = "${labelFor(requestedProvider)} unavailable or capped ($primaryToday/${primaryCfg.dailyCap}); routed to ${labelFor(candidate)}."
-                )
+            if (usedDay < cfg.dailyCap) {
+                if (usedMin < cfg.rpmCap) {
+                    val reasonLabel = when {
+                        requestedProvider !in availableProviders -> "${labelFor(requestedProvider)} key not configured"
+                        primaryToday >= primaryCfg.dailyCap -> "${labelFor(requestedProvider)} daily cap reached ($primaryToday/${primaryCfg.dailyCap})"
+                        else -> "${labelFor(requestedProvider)} per-minute cap reached ($primaryMinute/${primaryCfg.rpmCap})"
+                    }
+                    return RouteDecision.Proceed(
+                        provider = candidate,
+                        modelId = cfg.defaultModel,
+                        switchedFromFallback = true,
+                        advisory = "$reasonLabel; routed to ${labelFor(candidate)}."
+                    )
+                } else if (rpmLimitedCandidate == null) {
+                    rpmLimitedCandidate = candidate to cfg
+                }
             }
         }
 
@@ -124,11 +140,27 @@ class QuotaGovernor(
             return RouteDecision.Backoff(5_000L, "${labelFor(requestedProvider)} per-minute cap (${primaryCfg.rpmCap}/min) reached. Wait a few seconds and send again.")
         }
 
+        if (rpmLimitedCandidate != null) {
+            val (cand, cfg) = rpmLimitedCandidate
+            return RouteDecision.Backoff(5_000L, "${labelFor(cand)} per-minute cap (${cfg.rpmCap}/min) reached. Wait a few seconds and send again.")
+        }
+
         return RouteDecision.Exhausted("No configured cloud provider has remaining free quota right now.")
     }
 
-    fun runtimeFailoverCandidates(failedProvider: ProviderKind, availableProviders: Set<ProviderKind>): List<ProviderKind> =
-        FAILOVER_ORDER.filter { it != failedProvider && it in availableProviders }
+    fun runtimeFailoverCandidates(
+        failedProvider: ProviderKind,
+        availableProviders: Set<ProviderKind>,
+        dailyCounts: Map<ProviderKind, Int> = emptyMap(),
+        minuteCounts: Map<ProviderKind, Int> = emptyMap()
+    ): List<ProviderKind> {
+        if (failedProvider == ProviderKind.TERMUX_CLI) return emptyList()
+        return FAILOVER_ORDER.filter { candidate ->
+            if (candidate == failedProvider || candidate !in availableProviders) return@filter false
+            val cfg = configFor(candidate)
+            (dailyCounts[candidate] ?: 0) < cfg.dailyCap && (minuteCounts[candidate] ?: 0) < cfg.rpmCap
+        }
+    }
 
     fun configFor(provider: ProviderKind): ProviderQuotaConfig = when (provider) {
         ProviderKind.OPENROUTER_FREE -> openRouterConfig
@@ -142,8 +174,8 @@ class QuotaGovernor(
     }
 
     fun computeRetryDelayMs(attempt: Int, retryAfterHeaderSec: Long?): Long {
-        if (retryAfterHeaderSec != null && retryAfterHeaderSec in 1..60) {
-            return retryAfterHeaderSec * 1000L
+        if (retryAfterHeaderSec != null && retryAfterHeaderSec > 0L) {
+            return retryAfterHeaderSec.coerceAtMost(60L) * 1000L
         }
         val base = 1500L * (1L shl attempt.coerceIn(0, 4))
         return base.coerceAtMost(20_000L)
@@ -169,6 +201,45 @@ class QuotaGovernor(
             ProviderKind.COHERE_FREE -> "Cohere"
             ProviderKind.CLOUDFLARE_FREE -> "Cloudflare"
             ProviderKind.TERMUX_CLI -> "Termux CLI"
+        }
+
+        fun modelsFor(provider: ProviderKind): List<ModelOption> = when (provider) {
+            ProviderKind.GEMINI_FREE -> listOf(
+                ModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Fastest · 1M ctx · default free tier"),
+                ModelOption("gemini-3.6-flash", "Gemini 3.6 Flash", "Balanced coding & agentic reasoning"),
+                ModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Flagship Flash for complex workflows")
+            )
+            ProviderKind.OPENROUTER_FREE -> listOf(
+                ModelOption("openrouter/free", "OpenRouter Free Auto-Router", "Never 404s · auto-picks live $0 model"),
+                ModelOption("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra (free)", "550B MoE · 1M ctx · deep reasoning"),
+                ModelOption("google/gemma-4-31b-it:free", "Gemma 4 31B (free)", "262K ctx · multimodal & tools"),
+                ModelOption("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL (free)", "1M ctx · vision & documents")
+            )
+            ProviderKind.GROQ_FREE -> listOf(
+                ModelOption("llama-3.3-70b-versatile", "Llama 3.3 70B Versatile", "280 tok/s · 131K ctx · production"),
+                ModelOption("llama-3.1-8b-instant", "Llama 3.1 8B Instant", "560 tok/s · ultra-low latency"),
+                ModelOption("openai/gpt-oss-120b", "GPT-OSS 120B", "500 tok/s · reasoning & code")
+            )
+            ProviderKind.MISTRAL_FREE -> listOf(
+                ModelOption("mistral-small-latest", "Mistral Small 4 (latest)", "Fast hybrid instruct + coding"),
+                ModelOption("mistral-large-latest", "Mistral Large 4 (latest)", "Flagship agentic coding & analysis")
+            )
+            ProviderKind.CHUTES_FREE -> listOf(
+                ModelOption("Qwen/Qwen3.8-27B-TEE", "Qwen 3.8 27B TEE", "Confidential compute · fast agent"),
+                ModelOption("moonshotai/Kimi-K2.6-TEE", "Kimi K2.6 TEE", "262K ctx · deep coding & planning"),
+                ModelOption("Qwen/Qwen4-Max", "Qwen 4 Max", "1M ctx · flagship reasoning")
+            )
+            ProviderKind.COHERE_FREE -> listOf(
+                ModelOption("command-a-plus-05-2026", "Command A+ (05-2026)", "128K ctx · agentic + vision"),
+                ModelOption("command-a-03-2025", "Command A (03-2025)", "Reliable RAG & structured output")
+            )
+            ProviderKind.CLOUDFLARE_FREE -> listOf(
+                ModelOption("@cf/meta/llama-3.3-70b-instruct-fp8-fast", "Llama 3.3 70B FP8 Fast", "Zero data retention · function calling"),
+                ModelOption("@cf/meta/llama-3.1-8b-instruct-fast", "Llama 3.1 8B Fast", "Lightweight edge inference")
+            )
+            ProviderKind.TERMUX_CLI -> listOf(
+                ModelOption("crush", "Termux CLI", "Local bridge command mode")
+            )
         }
 
         fun defaultModelFor(provider: ProviderKind): String = when (provider) {

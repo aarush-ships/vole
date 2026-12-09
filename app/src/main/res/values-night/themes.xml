@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Vole" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#11100F</item>
+        <item name="android:navigationBarColor">#11100F</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

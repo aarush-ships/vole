@@ -9,11 +9,14 @@ import androidx.room.TypeConverters
 
 class VoleConverters {
     @TypeConverter fun fromProvider(v: ProviderKind): String = v.name
-    @TypeConverter fun toProvider(v: String): ProviderKind = ProviderKind.valueOf(v)
+    @TypeConverter fun toProvider(v: String): ProviderKind =
+        runCatching { ProviderKind.valueOf(v) }.getOrDefault(ProviderKind.GEMINI_FREE)
     @TypeConverter fun fromPerm(v: PermissionMode): String = v.name
-    @TypeConverter fun toPerm(v: String): PermissionMode = PermissionMode.valueOf(v)
+    @TypeConverter fun toPerm(v: String): PermissionMode =
+        runCatching { PermissionMode.valueOf(v) }.getOrDefault(PermissionMode.ASK_ALWAYS)
     @TypeConverter fun fromApproval(v: ApprovalStatus): String = v.name
-    @TypeConverter fun toApproval(v: String): ApprovalStatus = ApprovalStatus.valueOf(v)
+    @TypeConverter fun toApproval(v: String): ApprovalStatus =
+        runCatching { ApprovalStatus.valueOf(v) }.getOrDefault(ApprovalStatus.EXPIRED)
 }
 
 @Database(
@@ -26,7 +29,7 @@ class VoleConverters {
         RoutineEntity::class,
         MemoryFtsEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(VoleConverters::class)

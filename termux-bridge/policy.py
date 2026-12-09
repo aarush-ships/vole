@@ -75,12 +75,21 @@ HARD_BLOCKED_BINS = frozenset({
     "telnet", "passwd", "killall", "ln",
 })
 
-SHELL_META_RE = re.compile(r"[;&|`$><\n\r]")
+SHELL_META_RE = re.compile(r"[;&|`$><\n\r\x00\u0085\u2028\u2029]")
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SENSITIVE_PATH_FRAGMENTS = (
     ".ssh", ".gnupg", ".vole_secret", "bridge_token",
     "/proc/", "/sys/", "/etc/shadow", "/data/data/",
 )
 ALLOWED_NET_SCHEMES = frozenset({"http", "https"})
+
+BLOCKED_FIND_FLAGS = frozenset({
+    "-exec", "-execdir", "-delete", "-ok", "-okdir",
+    "-fprint", "-fprintf", "-fprint0", "-fls",
+    "-L", "-H", "-follow",
+})
+BLOCKED_RG_FLAGS = ("--pre", "--pre-glob", "-z", "--search-zip", "-L", "--follow")
+BLOCKED_CURL_FILE_FLAGS = ("-K", "--config", "-T", "--upload-file")
 
 
 def resolve_jailed_path(raw_path: str, workspace_root: Path) -> Path:
@@ -134,7 +143,7 @@ def _resolves_to_internal(host: str) -> str | None:
     try:
         infos = socket.getaddrinfo(host, None)
     except (OSError, UnicodeError):
-        return None  # unresolvable here; curl will fail on its own
+        return None  # unresolvable hostnames cannot connect to loopback/LAN without DNS
     for info in infos:
         try:
             ip_obj = ipaddress.ip_address(info[4][0].split("%", 1)[0])
@@ -147,16 +156,27 @@ def _resolves_to_internal(host: str) -> str | None:
     return None
 
 
+def _extract_attached_path(flag: str) -> str | None:
+    """Return any embedded path in short attached flags like -f/etc/passwd or -d@/etc/passwd."""
+    if "@" in flag:
+        return flag.split("@", 1)[1] or None
+    for marker in ("/", "..", "~"):
+        idx = flag.find(marker)
+        if idx > 0:
+            return flag[idx:]
+    return None
+
+
 def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     cmd = raw_cmd.strip()
     if not cmd:
         return PolicyDecision(RiskTier.BLOCKED, "empty command")
     if len(cmd) > 2048:
         return PolicyDecision(RiskTier.BLOCKED, "command exceeds 2048-char cap")
-    if SHELL_META_RE.search(cmd):
+    if SHELL_META_RE.search(cmd) or CONTROL_CHAR_RE.search(cmd):
         return PolicyDecision(
             RiskTier.BLOCKED,
-            "shell metacharacters (;, &, |, `, $, >, <, newline) are blocked; pass a single argv command",
+            "shell metacharacters or control bytes are blocked; pass a single argv command",
         )
 
     try:
@@ -166,33 +186,60 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     if not argv:
         return PolicyDecision(RiskTier.BLOCKED, "empty argv")
 
-    exe = os.path.basename(argv[0])
+    if "/" in argv[0] or "\\" in argv[0]:
+        return PolicyDecision(RiskTier.BLOCKED, "explicit binary paths are blocked; pass a bare binary name")
+
+    exe = argv[0]
     if exe in HARD_BLOCKED_BINS:
         return PolicyDecision(RiskTier.BLOCKED, f"binary '{exe}' is permanently blocked")
 
     if _contains_sensitive_target(argv[1:]):
         return PolicyDecision(RiskTier.BLOCKED, "command references a protected secret or system path")
 
-    # Enforce the workspace jail on every path-like argument. Resolving each one follows
-    # symlinks at any depth (e.g. "link/passwd" where link -> /etc), not just the last part.
+    is_net_bin = exe in ("curl", "wget", "git", "pip", "pip3", "npm", "npx", "python", "python3", "node")
+
+    # Enforce the workspace jail on every path-like argument, including --flag=val and attached -f/path.
     for arg in argv[1:]:
         if "://" in arg:
+            if not is_net_bin:
+                return PolicyDecision(RiskTier.BLOCKED, f"URL argument not allowed for '{exe}'")
+            url_candidate = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+            ssrf_err = _is_blocked_ssrf_url(url_candidate)
+            if ssrf_err:
+                return PolicyDecision(RiskTier.BLOCKED, ssrf_err)
             continue
+
+        check_arg = arg
         if arg.startswith("-"):
-            # --file=/etc/passwd style flags carry a path after the "="
-            if "=" not in arg:
-                continue
-            arg = arg.split("=", 1)[1]
-            if not arg:
-                continue
-        expanded = os.path.expanduser(arg) if arg.startswith("~") else arg
+            if "=" in arg:
+                check_arg = arg.split("=", 1)[1]
+                if not check_arg:
+                    continue
+            else:
+                attached = _extract_attached_path(arg)
+                if attached is None:
+                    continue
+                check_arg = attached
+
+        if check_arg.startswith("@"):
+            check_arg = check_arg[1:]
+        expanded = os.path.expanduser(check_arg) if check_arg.startswith("~") else check_arg
         try:
             resolve_jailed_path(expanded, workspace_root)
         except (PermissionError, OSError, RuntimeError, ValueError):
             return PolicyDecision(RiskTier.BLOCKED, f"argument escapes workspace jail: {arg}")
 
-    if exe == "find" and any(flag in argv[1:] for flag in ("-exec", "-execdir", "-delete", "-ok")):
-        return PolicyDecision(RiskTier.BLOCKED, "find -exec/-delete is blocked")
+    if exe == "find" and any(flag in BLOCKED_FIND_FLAGS for flag in argv[1:]):
+        return PolicyDecision(RiskTier.BLOCKED, "find -exec/-delete/-ok/-L is blocked")
+
+    if exe == "rg" and any(
+        flag in BLOCKED_RG_FLAGS or flag.startswith("--pre=") or flag.startswith("--pre-glob=")
+        for flag in argv[1:]
+    ):
+        return PolicyDecision(RiskTier.BLOCKED, "rg --pre/--follow/-z is blocked")
+
+    if exe in ("grep", "tree", "du") and any(flag in ("-L", "--follow", "-l") and exe != "grep" or (exe == "grep" and flag in ("-R", "--dereference-recursive")) for flag in argv[1:]):
+        return PolicyDecision(RiskTier.BLOCKED, f"symlink-following flag on '{exe}' is blocked")
 
     if exe in SAFE_TERMUX_API:
         return PolicyDecision(RiskTier.SAFE, "read-only Termux:API query", argv)
@@ -210,13 +257,18 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
                     exe == "wget" and arg.startswith("--max-redirect") and arg != "--max-redirect=0"
                 ):
                     return PolicyDecision(RiskTier.BLOCKED, "HTTP redirects (-L/--location) disabled to prevent SSRF bypass")
-                target = arg
-                if not arg.startswith("-") and "://" not in arg:
+                if exe == "curl" and (arg in BLOCKED_CURL_FILE_FLAGS or arg.startswith("--config=") or arg.startswith("--upload-file=")):
+                    return PolicyDecision(RiskTier.BLOCKED, f"curl file flag '{arg}' is blocked")
+                target = arg.split("=", 1)[1] if arg.startswith("--url=") else arg
+                if not target.startswith("-") and "://" not in target:
                     # curl/wget treat a bare "host/path" as http://host/path
-                    target = f"http://{arg}"
-                ssrf_err = _is_blocked_ssrf_url(target)
-                if ssrf_err:
-                    return PolicyDecision(RiskTier.BLOCKED, ssrf_err)
+                    target = f"http://{target}"
+                if not target.startswith("-"):
+                    ssrf_err = _is_blocked_ssrf_url(target)
+                    if ssrf_err:
+                        return PolicyDecision(RiskTier.BLOCKED, ssrf_err)
+            if exe == "wget" and "--max-redirect=0" not in argv[1:]:
+                argv = (argv[0], "--max-redirect=0", *argv[1:])
         return PolicyDecision(RiskTier.CONFIRM, f"command '{exe}' requires human approval", argv)
 
     return PolicyDecision(RiskTier.BLOCKED, f"binary '{exe}' is not in the allowlist")

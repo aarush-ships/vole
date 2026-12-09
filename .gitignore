@@ -15,4 +15,9 @@ __pycache__/
 .env.local
 *.local.properties
 vole_keys.local.properties
+vole_keys.properties
 *secrets*
+*.jks
+*.keystore
+*.apk
+*.aab

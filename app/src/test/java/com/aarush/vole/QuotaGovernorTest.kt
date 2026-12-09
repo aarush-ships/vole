@@ -79,4 +79,22 @@ class QuotaGovernorTest {
         assertEquals(ProviderKind.GROQ_FREE, route.provider)
         assertTrue(route.switchedFromFallback)
     }
+
+    @Test
+    fun runtimeFailoverNeverIncludesTermuxCliOrCappedProviders() {
+        val candidates = governor.runtimeFailoverCandidates(
+            failedProvider = ProviderKind.GEMINI_FREE,
+            availableProviders = setOf(
+                ProviderKind.GEMINI_FREE,
+                ProviderKind.TERMUX_CLI,
+                ProviderKind.OPENROUTER_FREE,
+                ProviderKind.GROQ_FREE
+            ),
+            dailyCounts = mapOf(ProviderKind.OPENROUTER_FREE to 50, ProviderKind.GROQ_FREE to 3),
+            minuteCounts = mapOf(ProviderKind.GROQ_FREE to 1)
+        )
+        assertFalse(ProviderKind.TERMUX_CLI in candidates)
+        assertFalse(ProviderKind.OPENROUTER_FREE in candidates)
+        assertTrue(ProviderKind.GROQ_FREE in candidates)
+    }
 }

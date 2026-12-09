@@ -31,6 +31,8 @@ class TermuxBridgeClient(
     private val http = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     suspend fun health(): ToolExecResult = signedRequest("GET", "/v1/health", null)
@@ -63,7 +65,6 @@ class TermuxBridgeClient(
 
     suspend fun killAll(): ToolExecResult = signedRequest("POST", "/v1/kill", buildJsonObject {})
 
-    /** The bridge stays halted after /v1/kill until it's told to resume. */
     suspend fun resetKill(): ToolExecResult = signedRequest("POST", "/v1/reset", buildJsonObject {})
 
     private suspend fun signedRequest(method: String, path: String, bodyObj: JsonObject?): ToolExecResult =
@@ -88,8 +89,6 @@ class TermuxBridgeClient(
             runCatching {
                 http.newCall(builder.build()).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
-                    // The bridge answers 200 with {"ok": false} when a command fails or is
-                    // refused, so read that flag too, or failures look like successes.
                     val bodyOk = runCatching {
                         (Json.parseToJsonElement(text) as? JsonObject)?.get("ok")?.jsonPrimitive?.booleanOrNull
                     }.getOrNull()

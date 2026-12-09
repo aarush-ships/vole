@@ -7,9 +7,9 @@ import org.junit.Test
 class VaultSmartImportTest {
     @Test
     fun sortsRawKeysAndCustomEnvNamesBySignature() {
-        val sample = """
+        val sample = "\uFEFF" + """
             # Mixed raw keys and custom .env entries
-            AQ.Ab8DummyGeminiToken1234567890
+            AQ.Ab8DummyGeminiToken1234567890 # inline comment
             MY_CUSTOM_ROUTER=sk-or-v1-dummyopenrouter1234567890
             export FAST_KEY="gsk_dummygroqkey1234567890"
             mstrl_dummymistralkey1234567890

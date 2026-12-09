@@ -25,10 +25,17 @@ object MausBotImporter {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private const val MAX_IMPORT_BYTES = 32_768
     private const val MAX_PROMPT_CHARS = 4_000
+    private val FENCE_START = Regex("^```[a-zA-Z0-9_-]*\\s*")
+    private val FENCE_END = Regex("\\s*```$")
+    private val UNTRUSTED_END_TAG = Regex("</?UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>", RegexOption.IGNORE_CASE)
+    private val USER_REQ_TAG = Regex("\\[CURRENT USER REQUEST[^\\]]*\\]", RegexOption.IGNORE_CASE)
 
     fun parseToBot(rawJson: String): Result<BotEntity> = runCatching {
         require(rawJson.length <= MAX_IMPORT_BYTES) { "Import payload exceeds 32 KB safety cap." }
-        val cleaned = rawJson.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val cleaned = rawJson.trim()
+            .replace(FENCE_START, "")
+            .replace(FENCE_END, "")
+            .trim()
         val parsed = json.decodeFromString<ImportedBotPayload>(cleaned)
 
         val safeName = parsed.name.replace(Regex("[\r\n\t]"), " ").trim().take(48).ifBlank { "Imported Bot" }
@@ -39,7 +46,8 @@ object MausBotImporter {
             .ifBlank { "bot" }
         val safeModel = parsed.model.replace(Regex("[^A-Za-z0-9._:/-]"), "").take(80).ifBlank { "gemini-3.5-flash-lite" }
         val safePrompt = parsed.systemPrompt.ifBlank { parsed.instructions }
-            .replace("</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>", "[REDACTED]")
+            .replace(UNTRUSTED_END_TAG, "[REDACTED]")
+            .replace(USER_REQ_TAG, "[REDACTED]")
             .trim()
             .take(MAX_PROMPT_CHARS)
             .ifBlank { "Helpful pocket agent." }

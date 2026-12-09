@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -30,7 +31,8 @@ DEFAULT_PORT = 8765
 MAX_BODY_BYTES = 128 * 1024
 MAX_OUTPUT_CHARS = 12_000
 MAX_TIMEOUT_SEC = 30
-NONCE_TTL_SEC = 60
+TIMESTAMP_SKEW_SEC = 60
+NONCE_TTL_SEC = TIMESTAMP_SKEW_SEC * 2 + 10  # Covers full [-60, +60] skew window
 MAX_NONCES = 2048
 
 
@@ -88,7 +90,7 @@ def verify_signature(
         return False, "invalid timestamp"
 
     cur = time.time() if now is None else now
-    if abs(cur - req_ts) > NONCE_TTL_SEC:
+    if abs(cur - req_ts) > TIMESTAMP_SKEW_SEC:
         return False, "timestamp outside allowed skew window"
 
     expected = sign_request(secret, method, path, timestamp, nonce, body)
@@ -117,6 +119,16 @@ def _safe_int(value: Any, default: int) -> int:
         return default
 
 
+def _kill_process_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 class BridgeRuntime:
     def __init__(self, workspace_root: Path, secret: str) -> None:
         self.workspace_root = workspace_root.resolve()
@@ -132,11 +144,8 @@ class BridgeRuntime:
         killed = 0
         with self._active_lock:
             for proc in list(self._active_procs):
-                try:
-                    proc.kill()
-                    killed += 1
-                except OSError:
-                    pass
+                _kill_process_group(proc)
+                killed += 1
             self._active_procs.clear()
         return killed
 
@@ -160,35 +169,44 @@ class BridgeRuntime:
             }
 
         clamped_timeout = max(1, min(_safe_int(timeout_sec, 15), MAX_TIMEOUT_SEC))
+        trusted_path = os.environ.get("PATH", "/data/data/com.termux/files/usr/bin:/usr/bin:/bin")
+        resolved_bin = shutil.which(decision.argv[0], path=trusted_path)
+        if not resolved_bin:
+            return {"ok": False, "error": f"binary not installed in Termux: {decision.argv[0]}", "tier": decision.tier.value}
+
         # Minimal scrubbed env so bridge secret never leaks into child processes.
         child_env = {
-            "PATH": os.environ.get("PATH", "/data/data/com.termux/files/usr/bin:/usr/bin:/bin"),
+            "PATH": trusted_path,
             "HOME": str(self.workspace_root),
             "LANG": "en_US.UTF-8",
             "TERM": "dumb",
         }
 
-        try:
-            proc = subprocess.Popen(
-                list(decision.argv),
-                cwd=str(self.workspace_root),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                shell=False,
-                env=child_env,
-            )
-        except FileNotFoundError:
-            return {"ok": False, "error": f"binary not installed in Termux: {decision.argv[0]}", "tier": decision.tier.value}
-        except OSError as exc:
-            return {"ok": False, "error": f"exec failed: {exc}", "tier": decision.tier.value}
-
+        argv = [resolved_bin, *decision.argv[1:]]
         with self._active_lock:
-            self._active_procs.add(proc)
+            if self.kill_event.is_set():
+                return {"ok": False, "error": "kill switch active; reset before running commands", "tier": "blocked"}
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=str(self.workspace_root),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    shell=False,
+                    start_new_session=True,
+                    env=child_env,
+                )
+                self._active_procs.add(proc)
+            except FileNotFoundError:
+                return {"ok": False, "error": f"binary not installed in Termux: {decision.argv[0]}", "tier": decision.tier.value}
+            except (OSError, ValueError) as exc:
+                return {"ok": False, "error": f"exec failed: {exc}", "tier": decision.tier.value}
+
         try:
             stdout, stderr = proc.communicate(timeout=clamped_timeout)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            _kill_process_group(proc)
             stdout, stderr = proc.communicate()
             return {
                 "ok": False,
@@ -259,6 +277,7 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
     class VoleHandler(BaseHTTPRequestHandler):
         server_version = "VoleBridge/1.0"
         sys_version = ""
+        timeout = 10
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             # Avoid logging auth headers or payloads.
@@ -333,7 +352,7 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             if self.path == "/v1/exec":
                 res = runtime.run_command(
                     raw_cmd=str(data.get("command", "")),
-                    approved=bool(data.get("approved", False)),
+                    approved=(data.get("approved") is True),
                     timeout_sec=_safe_int(data.get("timeout_sec"), 15),
                 )
                 self._send_json(HTTPStatus.OK, res)
@@ -342,7 +361,7 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             if self.path == "/v1/batch":
                 res = runtime.run_batch(
                     steps=data.get("steps", []),
-                    approved=bool(data.get("approved", False)),
+                    approved=(data.get("approved") is True),
                 )
                 self._send_json(HTTPStatus.OK, res)
                 return
@@ -372,7 +391,10 @@ def make_handler(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
 
 def load_or_create_secret(secret_file: Path) -> str:
     if secret_file.exists():
-        return secret_file.read_text(encoding="utf-8").strip()
+        os.chmod(secret_file, 0o600)
+        existing = secret_file.read_text(encoding="utf-8").strip()
+        if len(existing) >= 32:
+            return existing
     secret_file.parent.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(32)
     fd = os.open(str(secret_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -387,6 +409,9 @@ def main() -> int:
     port = int(os.environ.get("VOLE_PORT", str(DEFAULT_PORT)))
 
     secret = os.environ.get("VOLE_SECRET") or load_or_create_secret(data_dir / ".vole_secret")
+    if len(secret) < 32:
+        print("Error: VOLE_SECRET must be at least 32 characters.", file=sys.stderr)
+        return 1
     runtime = BridgeRuntime(workspace_root=workspace, secret=secret)
     server = ThreadingHTTPServer((DEFAULT_HOST, port), make_handler(runtime))
 

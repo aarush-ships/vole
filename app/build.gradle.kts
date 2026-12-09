@@ -23,23 +23,33 @@ android {
         applicationId = "com.aarush.vole"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("VOLE_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 2)
+        versionName = (System.getenv("VOLE_VERSION_NAME")?.trim()?.ifBlank { null } ?: "0.2.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"${keyProp("GEMINI_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_OPENROUTER_KEY", "\"${keyProp("OPENROUTER_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_GROQ_KEY", "\"${keyProp("GROQ_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_MISTRAL_KEY", "\"${keyProp("MISTRAL_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_CHUTES_KEY", "\"${keyProp("CHUTES_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_COHERE_KEY", "\"${keyProp("COHERE_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_CLOUDFLARE_TOKEN", "\"${keyProp("CLOUDFLARE_API_TOKEN")}\"")
-        buildConfigField("String", "DEFAULT_CLOUDFLARE_ACCOUNT_ID", "\"${keyProp("CLOUDFLARE_ACCOUNT_ID")}\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"${keyProp("GEMINI_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_OPENROUTER_KEY", "\"${keyProp("OPENROUTER_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_GROQ_KEY", "\"${keyProp("GROQ_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_MISTRAL_KEY", "\"${keyProp("MISTRAL_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_CHUTES_KEY", "\"${keyProp("CHUTES_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_COHERE_KEY", "\"${keyProp("COHERE_API_KEY")}\"")
+            buildConfigField("String", "DEFAULT_CLOUDFLARE_TOKEN", "\"${keyProp("CLOUDFLARE_API_TOKEN")}\"")
+            buildConfigField("String", "DEFAULT_CLOUDFLARE_ACCOUNT_ID", "\"${keyProp("CLOUDFLARE_ACCOUNT_ID")}\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            buildConfigField("String", "DEFAULT_GEMINI_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_OPENROUTER_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_GROQ_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_MISTRAL_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_CHUTES_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_COHERE_KEY", "\"\"")
+            buildConfigField("String", "DEFAULT_CLOUDFLARE_TOKEN", "\"\"")
+            buildConfigField("String", "DEFAULT_CLOUDFLARE_ACCOUNT_ID", "\"\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

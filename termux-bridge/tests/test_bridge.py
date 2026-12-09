@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from policy import RiskTier, evaluate_command, resolve_jailed_path
+from policy import resolve_jailed_path
 from vole_bridge import BridgeRuntime, make_handler, sign_request
 
 

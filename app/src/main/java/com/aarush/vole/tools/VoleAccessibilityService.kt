@@ -1,9 +1,13 @@
 package com.aarush.vole.tools
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Layer 3 phone control ("Phone Use"):
@@ -14,6 +18,7 @@ class VoleAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        _activeState.value = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -22,8 +27,19 @@ class VoleAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (activeInstance === this) {
+            activeInstance = null
+            _activeState.value = false
+        }
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
-        if (activeInstance === this) activeInstance = null
+        if (activeInstance === this) {
+            activeInstance = null
+            _activeState.value = false
+        }
         super.onDestroy()
     }
 
@@ -38,10 +54,15 @@ class VoleAccessibilityService : AccessibilityService() {
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var idx = 0
+        var visited = 0
 
-        while (queue.isNotEmpty() && lines.size < maxNodes) {
+        while (queue.isNotEmpty() && lines.size < maxNodes && visited < 400) {
             val node = queue.removeFirst()
-            val label = (node.text?.toString() ?: node.contentDescription?.toString()).orEmpty().trim()
+            visited++
+            val label = (
+                node.text?.toString()?.takeIf { it.isNotBlank() }
+                    ?: node.contentDescription?.toString()
+                ).orEmpty().trim()
             val interactive = node.isClickable || node.isEditable || node.isScrollable
             if (interactive || label.isNotEmpty()) {
                 val flags = buildString {
@@ -62,10 +83,9 @@ class VoleAccessibilityService : AccessibilityService() {
 
     fun tapByLabel(query: String): ToolExecResult {
         if (KillSwitchService.isKilled.get()) return ToolExecResult(false, "Kill switch active")
+        if (query.isBlank()) return ToolExecResult(false, "Missing label to tap")
         val root = rootInActiveWindow ?: return ToolExecResult(false, "No active window")
         val matches = root.findAccessibilityNodeInfosByText(query)
-        if (query.isBlank()) return ToolExecResult(false, "Missing label to tap")
-        // Labels are often on a child TextView; climb to the nearest clickable ancestor.
         val target = matches.firstOrNull { it.isClickable }
             ?: matches.firstNotNullOfOrNull { clickableAncestor(it) }
             ?: return ToolExecResult(false, "UI node not found: $query")
@@ -136,5 +156,7 @@ class VoleAccessibilityService : AccessibilityService() {
 
     companion object {
         @Volatile var activeInstance: VoleAccessibilityService? = null
+        private val _activeState = MutableStateFlow(false)
+        val activeState: StateFlow<Boolean> = _activeState.asStateFlow()
     }
 }

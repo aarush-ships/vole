@@ -21,7 +21,8 @@ data class VolePalette(
     val ink: Color,
     val muted: Color,
     val hairline: Color,
-    val accent: Color
+    val accent: Color,
+    val danger: Color
 )
 
 object VoleTokens {
@@ -32,7 +33,8 @@ object VoleTokens {
         ink = Color(0xFF1A1816),
         muted = Color(0xFF5F5A54),
         hairline = Color(0xFFE6E1D8),
-        accent = Color(0xFFC84B31)
+        accent = Color(0xFFBF4329),
+        danger = Color(0xFFB3261E)
     )
 
     // Warm charcoal-obsidian dark mode — never cold blue-gray AI slop.
@@ -43,12 +45,15 @@ object VoleTokens {
         ink = Color(0xFFF5F2EC),
         muted = Color(0xFFA8A29A),
         hairline = Color(0xFF2E2B27),
-        accent = Color(0xFFE0654A)
+        accent = Color(0xFFE0654A),
+        danger = Color(0xFFF25C54)
     )
 
     val PageMargin = 24.dp
     val SectionGap = 28.dp
     val RowPaddingV = 20.dp
+    val RadiusControl = 8.dp
+    val RadiusCard = 14.dp
 }
 
 val LocalVoleColors = staticCompositionLocalOf { VoleTokens.Light }
@@ -73,31 +78,61 @@ fun VoleTheme(
         darkColorScheme(
             primary = palette.ink,
             onPrimary = palette.paper,
+            primaryContainer = palette.surfaceSubtle,
+            onPrimaryContainer = palette.ink,
             secondary = palette.accent,
             onSecondary = palette.paper,
+            secondaryContainer = palette.surfaceSubtle,
+            onSecondaryContainer = palette.ink,
+            tertiary = palette.accent,
+            onTertiary = palette.paper,
             background = palette.paper,
             onBackground = palette.ink,
             surface = palette.surface,
             onSurface = palette.ink,
             surfaceVariant = palette.surfaceSubtle,
             onSurfaceVariant = palette.muted,
+            surfaceContainerLowest = palette.paper,
+            surfaceContainerLow = palette.paper,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surfaceSubtle,
+            surfaceContainerHighest = palette.surfaceSubtle,
             outline = palette.hairline,
-            error = palette.accent
+            outlineVariant = palette.hairline,
+            error = palette.danger,
+            onError = palette.paper,
+            errorContainer = palette.surfaceSubtle,
+            onErrorContainer = palette.danger
         )
     } else {
         lightColorScheme(
             primary = palette.ink,
             onPrimary = palette.paper,
+            primaryContainer = palette.surfaceSubtle,
+            onPrimaryContainer = palette.ink,
             secondary = palette.accent,
             onSecondary = palette.surface,
+            secondaryContainer = palette.surfaceSubtle,
+            onSecondaryContainer = palette.ink,
+            tertiary = palette.accent,
+            onTertiary = palette.surface,
             background = palette.paper,
             onBackground = palette.ink,
             surface = palette.surface,
             onSurface = palette.ink,
             surfaceVariant = palette.surfaceSubtle,
             onSurfaceVariant = palette.muted,
+            surfaceContainerLowest = palette.paper,
+            surfaceContainerLow = palette.paper,
+            surfaceContainer = palette.surface,
+            surfaceContainerHigh = palette.surfaceSubtle,
+            surfaceContainerHighest = palette.surfaceSubtle,
             outline = palette.hairline,
-            error = palette.accent
+            outlineVariant = palette.hairline,
+            error = palette.danger,
+            onError = palette.surface,
+            errorContainer = palette.surfaceSubtle,
+            onErrorContainer = palette.danger
         )
     }
 

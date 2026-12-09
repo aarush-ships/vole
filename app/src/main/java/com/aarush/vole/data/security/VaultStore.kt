@@ -6,6 +6,9 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.aarush.vole.BuildConfig
 import com.aarush.vole.data.db.ProviderKind
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.security.KeyStore
 
 data class SmartImportResult(
     val sortedLabels: List<String>,
@@ -13,23 +16,59 @@ data class SmartImportResult(
 )
 
 class VaultStore(ctx: Context) {
+    private val appCtx = ctx.applicationContext
     private val prefs: SharedPreferences
+    var recoveredFromCorruption: Boolean = false
+        private set
 
     init {
-        val masterKey = MasterKey.Builder(ctx)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        prefs = EncryptedSharedPreferences.create(
-            ctx,
-            "vole_vault_v1",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        prefs = openEncryptedPrefsOrReset(appCtx)
     }
 
-    private fun readOrDefault(prefKey: String, buildDefault: String): String =
-        prefs.getString(prefKey, "").orEmpty().ifBlank { buildDefault }
+    private fun openEncryptedPrefsOrReset(ctx: Context): SharedPreferences {
+        fun createPrefs(): SharedPreferences {
+            val masterKey = MasterKey.Builder(ctx)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                ctx,
+                PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+
+        return try {
+            createPrefs()
+        } catch (_: GeneralSecurityException) {
+            wipeCorruptVault(ctx)
+            recoveredFromCorruption = true
+            createPrefs()
+        } catch (_: IOException) {
+            wipeCorruptVault(ctx)
+            recoveredFromCorruption = true
+            createPrefs()
+        }
+    }
+
+    private fun wipeCorruptVault(ctx: Context) {
+        runCatching { ctx.deleteSharedPreferences(PREFS_NAME) }
+        runCatching {
+            val ks = KeyStore.getInstance("AndroidKeyStore")
+            ks.load(null)
+            if (ks.containsAlias(MasterKey.DEFAULT_MASTER_KEY_ALIAS)) {
+                ks.deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS)
+            }
+        }
+    }
+
+    private fun readOrDefault(prefKey: String, buildDefault: String): String {
+        if (prefs.contains(prefKey)) {
+            return prefs.getString(prefKey, "").orEmpty()
+        }
+        return buildDefault
+    }
 
     var geminiApiKey: String
         get() = readOrDefault(KEY_GEMINI, BuildConfig.DEFAULT_GEMINI_KEY)
@@ -75,6 +114,10 @@ class VaultStore(ctx: Context) {
         get() = prefs.getString(KEY_THEME_MODE, "SYSTEM").orEmpty()
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value).apply()
 
+    var hasSeededDefaults: Boolean
+        get() = prefs.getBoolean(KEY_SEEDED_DEFAULTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_SEEDED_DEFAULTS, value).apply()
+
     fun keyFor(provider: ProviderKind): String = when (provider) {
         ProviderKind.GEMINI_FREE -> geminiApiKey
         ProviderKind.OPENROUTER_FREE -> openRouterApiKey
@@ -112,6 +155,12 @@ class VaultStore(ctx: Context) {
                 SLOT_CF_TOKEN -> { cloudflareApiToken = value; labels += "Cloudflare Token" }
                 SLOT_CF_ACCOUNT -> { cloudflareAccountId = value; labels += "Cloudflare Account" }
                 SLOT_TERMUX -> { termuxSecret = value; labels += "Termux HMAC" }
+                SLOT_TERMUX_PORT -> {
+                    value.toIntOrNull()?.takeIf { it in 1024..65535 }?.let {
+                        termuxPort = it
+                        labels += "Termux Port"
+                    }
+                }
             }
         }
         return SmartImportResult(sortedLabels = labels, unrecognizedLines = unknownCount)
@@ -120,6 +169,8 @@ class VaultStore(ctx: Context) {
     fun importEnvText(raw: String): Int = smartImportEnv(raw).sortedLabels.size
 
     companion object {
+        private const val PREFS_NAME = "vole_vault_v1"
+
         const val SLOT_GEMINI = "GEMINI"
         const val SLOT_OPENROUTER = "OPENROUTER"
         const val SLOT_GROQ = "GROQ"
@@ -129,6 +180,7 @@ class VaultStore(ctx: Context) {
         const val SLOT_CF_TOKEN = "CLOUDFLARE_TOKEN"
         const val SLOT_CF_ACCOUNT = "CLOUDFLARE_ACCOUNT"
         const val SLOT_TERMUX = "TERMUX"
+        const val SLOT_TERMUX_PORT = "TERMUX_PORT"
 
         private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
         private val HEX_32 = Regex("^[0-9a-fA-F]{32}$")
@@ -136,20 +188,26 @@ class VaultStore(ctx: Context) {
         fun classifyAndSortEnv(raw: String): Pair<Map<String, String>, Int> {
             val out = linkedMapOf<String, String>()
             var unknown = 0
-            raw.lineSequence().forEach { rawLine ->
-                var clean = rawLine.trim()
+            raw.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
+                var clean = rawLine.trim().removePrefix("\uFEFF")
                 if (clean.isEmpty() || clean.startsWith("#")) return@forEach
                 if (clean.startsWith("export ")) clean = clean.removePrefix("export ").trim()
 
                 val hasEq = "=" in clean
                 val k = if (hasEq) clean.substringBefore("=").trim().uppercase() else ""
                 val rawVal = if (hasEq) clean.substringAfter("=").trim() else clean
-                val v = rawVal.trim('"', '\'').trim()
-                if (v.isEmpty()) return@forEach
+                val unquoted = if ((rawVal.startsWith("\"") && rawVal.endsWith("\"") && rawVal.length >= 2) ||
+                    (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
+                ) {
+                    rawVal.substring(1, rawVal.length - 1).trim()
+                } else {
+                    rawVal.substringBefore(" #").substringBefore("\t#").trim().trim('"', '\'').trim()
+                }
+                if (unquoted.isEmpty()) return@forEach
 
-                val slot = classifyEntry(k, v)
+                val slot = classifyEntry(k, unquoted)
                 if (slot != null) {
-                    out[slot] = v
+                    out[slot] = unquoted
                 } else {
                     unknown++
                 }
@@ -158,7 +216,6 @@ class VaultStore(ctx: Context) {
         }
 
         private fun classifyEntry(keyName: String, value: String): String? {
-            // 1. Explicit env key-name match
             when (keyName) {
                 "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_KEY" -> return SLOT_GEMINI
                 "OPENROUTER_API_KEY", "OPENROUTER_KEY" -> return SLOT_OPENROUTER
@@ -169,9 +226,12 @@ class VaultStore(ctx: Context) {
                 "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARE_KEY" -> return SLOT_CF_TOKEN
                 "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID" -> return SLOT_CF_ACCOUNT
                 "TERMUX_BRIDGE_TOKEN", "TERMUX_HMAC_SECRET", "TERMUX_SECRET", "VOLE_SECRET" -> return SLOT_TERMUX
+                "TERMUX_PORT", "VOLE_PORT" -> {
+                    val port = value.toIntOrNull()
+                    if (port != null && port in 1024..65535) return SLOT_TERMUX_PORT
+                }
             }
 
-            // 2. Smart token-signature auto-classification (for raw keys or custom variable names)
             if (value.startsWith("AIza") || value.startsWith("AQ.A")) return SLOT_GEMINI
             if (value.startsWith("sk-or-v1-") || value.startsWith("sk-or-")) return SLOT_OPENROUTER
             if (value.startsWith("gsk_")) return SLOT_GROQ
@@ -180,7 +240,6 @@ class VaultStore(ctx: Context) {
             if (HEX_64.matches(value)) return SLOT_TERMUX
             if (HEX_32.matches(value)) return SLOT_CF_ACCOUNT
 
-            // 3. Soft key-name hint fallback for generic providers without unique prefixes
             if (keyName.contains("COHERE") && value.length >= 20) return SLOT_COHERE
             if ((keyName.contains("CLOUDFLARE") || keyName.startsWith("CF_")) && value.length >= 20) {
                 return if (keyName.contains("ACCOUNT")) SLOT_CF_ACCOUNT else SLOT_CF_TOKEN
@@ -200,5 +259,6 @@ class VaultStore(ctx: Context) {
         private const val KEY_TERMUX_SECRET = "termux_hmac_secret"
         private const val KEY_TERMUX_PORT = "termux_port"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_SEEDED_DEFAULTS = "has_seeded_defaults_v1"
     }
 }

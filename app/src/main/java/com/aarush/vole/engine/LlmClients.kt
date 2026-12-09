@@ -4,18 +4,23 @@ import com.aarush.vole.data.db.ProviderKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
 
 data class LlmCallResult(
     val ok: Boolean,
@@ -25,14 +30,15 @@ data class LlmCallResult(
     val error: String? = null
 )
 
-class LlmClients {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val mediaJson = "application/json; charset=utf-8".toMediaType()
-    private val http = OkHttpClient.Builder()
+class LlmClients(
+    val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+) {
+    private val json = Json { ignoreUnknownKeys = true }
+    private val mediaJson = "application/json; charset=utf-8".toMediaType()
 
     suspend fun callHeavy(
         provider: ProviderKind,
@@ -43,13 +49,18 @@ class LlmClients {
         accountId: String = ""
     ): LlmCallResult = withContext(Dispatchers.IO) {
         val resolvedModel = normalizeModelId(provider, modelId)
+        val cleanKey = sanitizeHeaderSecret(apiKey)
+        if (apiKey.isNotBlank() && cleanKey == null) {
+            return@withContext LlmCallResult(false, httpCode = 401, error = "Invalid characters in ${QuotaGovernor.labelFor(provider)} API key")
+        }
+        val safeKey = cleanKey.orEmpty()
         when (provider) {
-            ProviderKind.GEMINI_FREE -> callGemini(resolvedModel, apiKey, systemInstruction, userPayload)
+            ProviderKind.GEMINI_FREE -> callGemini(resolvedModel, safeKey, systemInstruction, userPayload)
             ProviderKind.OPENROUTER_FREE -> callOpenAiCompatible(
                 endpoint = "https://openrouter.ai/api/v1/chat/completions",
                 providerLabel = "OpenRouter",
                 modelId = resolvedModel,
-                apiKey = apiKey,
+                apiKey = safeKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload,
                 extraHeaders = mapOf(
@@ -61,7 +72,7 @@ class LlmClients {
                 endpoint = "https://api.groq.com/openai/v1/chat/completions",
                 providerLabel = "Groq",
                 modelId = resolvedModel,
-                apiKey = apiKey,
+                apiKey = safeKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
             )
@@ -69,7 +80,7 @@ class LlmClients {
                 endpoint = "https://api.mistral.ai/v1/chat/completions",
                 providerLabel = "Mistral",
                 modelId = resolvedModel,
-                apiKey = apiKey,
+                apiKey = safeKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
             )
@@ -77,15 +88,15 @@ class LlmClients {
                 endpoint = "https://llm.chutes.ai/v1/chat/completions",
                 providerLabel = "Chutes",
                 modelId = resolvedModel,
-                apiKey = apiKey,
+                apiKey = safeKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
             )
             ProviderKind.COHERE_FREE -> callOpenAiCompatible(
-                endpoint = "https://api.cohere.ai/compatibility/v1/chat/completions",
+                endpoint = "https://api.cohere.com/compatibility/v1/chat/completions",
                 providerLabel = "Cohere",
                 modelId = resolvedModel,
-                apiKey = apiKey,
+                apiKey = safeKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
             )
@@ -98,7 +109,7 @@ class LlmClients {
                         endpoint = "https://api.cloudflare.com/client/v4/accounts/$safeAcct/ai/v1/chat/completions",
                         providerLabel = "Cloudflare",
                         modelId = resolvedModel,
-                        apiKey = apiKey,
+                        apiKey = safeKey,
                         systemInstruction = systemInstruction,
                         userPayload = userPayload
                     )
@@ -116,6 +127,7 @@ class LlmClients {
     ): LlmCallResult {
         if (apiKey.isBlank()) return LlmCallResult(false, httpCode = 401, error = "Missing Gemini API key")
         val safeModel = modelId.replace(Regex("[^A-Za-z0-9._-]"), "")
+        if (safeModel.isBlank()) return LlmCallResult(false, httpCode = 400, error = "Invalid Gemini model ID")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent"
 
         val bodyObj = buildJsonObject {
@@ -147,16 +159,15 @@ class LlmClients {
             .build()
 
         return executeAndExtract(req) { root ->
-            root["candidates"]?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("content")?.jsonObject
-                ?.get("parts")?.jsonArray
-                ?.mapNotNull { part ->
-                    val obj = part.jsonObject
-                    if (obj["thought"]?.jsonPrimitive?.content == "true") null
-                    else obj["text"]?.jsonPrimitive?.content
-                }
-                ?.joinToString("")
-                .orEmpty()
+            val candidate = (root["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject
+            val content = candidate?.get("content") as? JsonObject
+            val parts = content?.get("parts") as? JsonArray
+            parts?.mapNotNull { part ->
+                val obj = part as? JsonObject ?: return@mapNotNull null
+                val isThought = (obj["thought"] as? JsonPrimitive)?.booleanOrNull == true
+                if (isThought) null
+                else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+            }?.joinToString("").orEmpty()
         }
     }
 
@@ -193,17 +204,26 @@ class LlmClients {
         extraHeaders.forEach { (k, v) -> builder.header(k, v) }
 
         return executeAndExtract(builder.build()) { root ->
-            root["choices"]?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("message")?.jsonObject
-                ?.get("content")?.jsonPrimitive?.content.orEmpty()
+            val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+            val msg = choice?.get("message") as? JsonObject
+            when (val content = msg?.get("content")) {
+                is JsonNull, null -> ""
+                is JsonPrimitive -> content.contentOrNull.orEmpty()
+                is JsonArray -> content.mapNotNull { part ->
+                    val obj = part as? JsonObject ?: return@mapNotNull null
+                    if ((obj["type"] as? JsonPrimitive)?.contentOrNull == "thinking") null
+                    else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                }.joinToString("")
+                else -> ""
+            }
         }
     }
 
     private fun executeAndExtract(req: Request, extractor: (JsonObject) -> String): LlmCallResult {
         return runCatching {
             http.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val retry = resp.header("Retry-After")?.toLongOrNull()
+                val raw = resp.peekBody(2L * 1024 * 1024).string()
+                val retry = parseRetryAfterSeconds(resp.header("Retry-After"))
                 if (!resp.isSuccessful) {
                     return LlmCallResult(false, httpCode = resp.code, retryAfterSec = retry, error = "HTTP ${resp.code}: ${raw.take(240)}")
                 }
@@ -216,6 +236,24 @@ class LlmClients {
         }.getOrElse { err ->
             LlmCallResult(false, httpCode = -1, error = err.message ?: "Network error")
         }
+    }
+
+    private fun sanitizeHeaderSecret(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val valid = trimmed.all { ch -> ch in '\u0021'..'\u007e' || ch == ' ' }
+        return if (valid) trimmed else null
+    }
+
+    private fun parseRetryAfterSeconds(header: String?): Long? {
+        val clean = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        clean.removeSuffix("s").toDoubleOrNull()?.let { sec ->
+            if (sec > 0.0) return ceil(sec).toLong()
+        }
+        return runCatching {
+            val target = ZonedDateTime.parse(clean, DateTimeFormatter.RFC_1123_DATE_TIME)
+            Duration.between(ZonedDateTime.now(), target).seconds.coerceAtLeast(1L)
+        }.getOrNull()
     }
 
     companion object {

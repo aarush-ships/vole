@@ -1,30 +1,29 @@
 package com.aarush.vole.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aarush.vole.ui.theme.VoleThemeTokens
+import com.aarush.vole.ui.theme.VoleTokens
 
-/**
- * MausBot-style interactive Answer Card: lets the user tap a choice directly
- * in chat without typing, keeping follow-up turns concise and quota-friendly.
- */
 @Composable
 fun AnswerCard(
     question: String,
     options: List<String>,
+    enabled: Boolean = true,
     onSelect: (String) -> Unit
 ) {
     val c = VoleThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(VoleTokens.RadiusCard),
         color = c.surface,
         border = BorderStroke(1.dp, c.hairline),
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
@@ -34,44 +33,78 @@ fun AnswerCard(
             Text(question, style = MaterialTheme.typography.bodyLarge, color = c.ink, fontWeight = FontWeight.Medium)
             options.take(4).forEach { opt ->
                 OutlinedButton(
+                    enabled = enabled,
                     onClick = { onSelect(opt) },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(VoleTokens.RadiusControl),
                     border = BorderStroke(1.dp, c.hairline)
                 ) {
-                    Text(opt, color = c.ink, fontWeight = FontWeight.Medium)
+                    Text(opt, color = if (enabled) c.ink else c.muted, fontWeight = FontWeight.Medium)
                 }
             }
         }
     }
 }
 
-/**
- * Compact workspace artifact card for files created or updated by a bot.
- */
 @Composable
 fun ArtifactCard(
-    fileName: String,
-    summary: String,
-    onOpen: () -> Unit
+    title: String,
+    subtitle: String,
+    content: String,
+    onOpen: (() -> Unit)? = null
 ) {
     val c = VoleThemeTokens.colors
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(VoleTokens.RadiusCard),
         color = c.surface,
         border = BorderStroke(1.dp, c.hairline),
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp).fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(fileName, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace, color = c.ink)
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = c.muted)
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onOpen != null) {
+                    TextButton(onClick = onOpen) {
+                        Text("Open", color = c.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
-            TextButton(onClick = onOpen) {
-                Text("Open", color = c.accent, fontWeight = FontWeight.SemiBold)
+            if (content.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(VoleTokens.RadiusControl),
+                    color = c.surfaceSubtle,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = content,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = c.ink,
+                        maxLines = 12,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
         }
     }

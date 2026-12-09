@@ -2,6 +2,7 @@ package com.aarush.vole.data.db
 
 import androidx.room.Entity
 import androidx.room.Fts4
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 enum class ProviderKind {
@@ -44,7 +45,10 @@ data class RoomEntity(
     val lastMessageAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "messages")
+@Entity(
+    tableName = "messages",
+    indices = [Index(value = ["roomId", "createdAt"])]
+)
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val roomId: String,
@@ -57,7 +61,10 @@ data class MessageEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "approvals")
+@Entity(
+    tableName = "approvals",
+    indices = [Index(value = ["roomId", "status", "createdAt"])]
+)
 data class ApprovalEntity(
     @PrimaryKey val id: String,
     val roomId: String,
@@ -71,7 +78,13 @@ data class ApprovalEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "quota_ledger")
+@Entity(
+    tableName = "quota_ledger",
+    indices = [
+        Index(value = ["provider", "dayKey"]),
+        Index(value = ["provider", "minuteBucket"])
+    ]
+)
 data class QuotaLedgerEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val provider: ProviderKind,

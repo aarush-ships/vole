@@ -7,9 +7,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.aarush.vole.VoleApp
 import kotlinx.coroutines.CoroutineScope
@@ -27,9 +29,13 @@ class KillSwitchService : Service() {
             ACTION_KILL -> setKilled(applicationContext, true, refreshNotification = false)
             ACTION_RESET -> setKilled(applicationContext, false, refreshNotification = false)
         }
-        // Always (re)post the foreground notification so it reflects the current state.
         ensureChannel()
-        startForeground(NOTIF_ID, buildNotification(isKilled.get()))
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(isKilled.get()), fgsType)
         return START_STICKY
     }
 
@@ -68,15 +74,10 @@ class KillSwitchService : Service() {
         val isKilled = AtomicBoolean(false)
 
         private val _killedState = MutableStateFlow(false)
-        /** Observable copy of [isKilled] so the in-app button and the notification stay in sync. */
         val killedState: StateFlow<Boolean> = _killedState.asStateFlow()
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        /**
-         * Single entry point for the kill switch, used by both the app UI and the notification.
-         * Stops UI automation, halts (or resumes) the Termux bridge, and refreshes the notification.
-         */
         fun setKilled(ctx: Context, killed: Boolean, refreshNotification: Boolean = true) {
             isKilled.set(killed)
             _killedState.value = killed
@@ -90,7 +91,6 @@ class KillSwitchService : Service() {
             if (refreshNotification) start(ctx)
         }
 
-        /** Starts (or refreshes) the persistent kill-switch notification. Safe to call repeatedly. */
         fun start(ctx: Context) {
             runCatching {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, KillSwitchService::class.java))
