@@ -67,7 +67,7 @@ object RiskClassifier {
         if (shellMetaRegex.containsMatchIn(cmd)) {
             return RiskAssessment(ToolRisk.BLOCKED, "Shell metacharacters are blocked by Vole policy.")
         }
-        val bin = cmd.split(Regex("\s+")).first().substringAfterLast('/')
+        val bin = cmd.split(Regex("\\s+")).first().substringAfterLast('/')
         if (bin in hardBlockedBins) return RiskAssessment(ToolRisk.BLOCKED, "Binary '$bin' is permanently blocked.")
         if (bin == "find" && (cmd.contains("-exec") || cmd.contains("-delete"))) {
             return RiskAssessment(ToolRisk.BLOCKED, "find -exec/-delete is blocked.")

@@ -94,11 +94,7 @@ class TermuxBridgeClient(
 
     private fun sign(secret: String, method: String, path: String, ts: String, nonce: String, body: ByteArray): String {
         val bodySha = MessageDigest.getInstance("SHA-256").digest(body).joinToString("") { "%02x".format(it) }
-        val canonical = "${method.uppercase()}
-$path
-$ts
-$nonce
-$bodySha"
+        val canonical = "${method.uppercase()}\n$path\n$ts\n$nonce\n$bodySha"
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256"))
         return mac.doFinal(canonical.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }

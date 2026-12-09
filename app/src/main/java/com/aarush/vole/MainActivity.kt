@@ -144,9 +144,7 @@ class MainActivity : ComponentActivity() {
                                                     orUsed = dao.countDailyRequests(ProviderKind.OPENROUTER_FREE, today)
                                                     gemUsed = dao.countDailyRequests(ProviderKind.GEMINI_FREE, today)
                                                     plan.memoryPatch.forEach { fact -> dao.insertMemoryFact(MemoryFtsEntity(current.id, fact)) }
-                                                    val prefix = route.advisory?.let { "[$it]
-
-" }.orEmpty()
+                                                    val prefix = route.advisory?.let { "[$it]\n\n" }.orEmpty()
                                                     dao.insertMessage(MessageEntity(roomId = roomId, senderId = current.id, senderName = current.name, isUser = false, body = prefix + plan.reply, planJson = resp.rawText, requestCostUnits = 1))
 
                                                     for (step in plan.steps) {

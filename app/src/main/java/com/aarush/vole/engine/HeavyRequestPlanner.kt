@@ -67,9 +67,8 @@ CRITICAL QUOTA PROTOCOL (ONE HEAVY REQUEST):
         if (messages.isEmpty()) return ""
         val sb = StringBuilder()
         for ((sender, body) in messages.takeLast(12)) {
-            val clean = body.replace(Regex("\s+"), " ").take(420)
-            val line = "$sender: $clean
-"
+            val clean = body.replace(Regex("\\s+"), " ").take(420)
+            val line = "$sender: $clean\n"
             if (sb.length + line.length > MAX_HISTORY_CHARS) break
             sb.append(line)
         }
@@ -83,35 +82,24 @@ CRITICAL QUOTA PROTOCOL (ONE HEAVY REQUEST):
         untrustedContext: String? = null
     ): String = buildString {
         if (recalledFacts.isNotEmpty()) {
-            append("[LOCAL MEMORY]
-")
-            recalledFacts.take(5).forEach { append("- ").append(it.take(200)).append('
-') }
-            append('
-')
+            append("[LOCAL MEMORY]\n")
+            recalledFacts.take(5).forEach { append("- ").append(it.take(200)).append('\n') }
+            append('\n')
         }
         val hist = compressHistoryLocally(recentHistory)
         if (hist.isNotBlank()) {
-            append("[RECENT THREAD]
-").append(hist).append("
-
-")
+            append("[RECENT THREAD]\n").append(hist).append("\n\n")
         }
         if (!untrustedContext.isNullOrBlank()) {
             // Fence external/screen output so prompt injections cannot hijack the system role.
             val sanitized = untrustedContext
                 .replace("</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>", "[REDACTED_TAG]")
                 .take(3_000)
-            append("<UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>
-")
+            append("<UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>\n")
             append(sanitized)
-            append("
-</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>
-
-")
+            append("\n</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>\n\n")
         }
-        append("[USER REQUEST]
-").append(userPrompt.trim())
+        append("[USER REQUEST]\n").append(userPrompt.trim())
     }
 
     fun parsePlan(rawText: String): HeavyPlanResponse {

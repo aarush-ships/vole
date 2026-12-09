@@ -9,9 +9,9 @@ import org.junit.Test
 class MausBotImporterTest {
     @Test
     fun importedBotDefaultsToLeastPrivilegeWithAllLayersOff() {
-        val raw = "```json
+        val raw = """```json
 {"name":"Researcher","handle":"scout2","role":"Analyst","instructions":"Be concise.","model":"deepseek/deepseek-r1:free"}
-```"
+```"""
         val bot = MausBotImporter.parseToBot(raw).getOrThrow()
         assertEquals("Researcher", bot.name)
         assertEquals("scout2", bot.handle)
@@ -24,7 +24,7 @@ class MausBotImporterTest {
 
     @Test
     fun rejectsOversizedImportPayload() {
-        val huge = "{"name":"x","instructions":"" + "a".repeat(40_000) + ""}"
+        val huge = "{\"name\":\"x\",\"instructions\":\"" + "a".repeat(40_000) + "\"}"
         assertTrue(MausBotImporter.parseToBot(huge).isFailure)
     }
 }

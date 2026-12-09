@@ -18,6 +18,5 @@ object GroupRouter {
     }
 
     fun coalesceBurst(bufferedMessages: List<String>): String =
-        bufferedMessages.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("
-")
+        bufferedMessages.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 }

@@ -10,9 +10,9 @@ class HeavyRequestPlannerTest {
         val stepsJson = (1..14).joinToString(",") {
             """{"layer":"termux","tool":"exec","args":{"command":"ls"}}"""
         }
-        val raw = "```json
+        val raw = """```json
 {"reply":"Batching checks","steps":[$stepsJson],"needsFollowUp":false}
-```"
+```"""
         val plan = HeavyRequestPlanner.parsePlan(raw)
         assertEquals("Batching checks", plan.reply)
         assertEquals(10, plan.steps.size)

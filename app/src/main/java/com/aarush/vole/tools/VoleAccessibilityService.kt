@@ -57,8 +57,7 @@ class VoleAccessibilityService : AccessibilityService() {
                 node.getChild(i)?.let { queue.add(it) }
             }
         }
-        return lines.joinToString("
-")
+        return lines.joinToString("\n")
     }
 
     fun tapByLabel(query: String): ToolExecResult {
