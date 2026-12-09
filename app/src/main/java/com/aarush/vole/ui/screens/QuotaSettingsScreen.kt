@@ -1,7 +1,10 @@
 package com.aarush.vole.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,10 +12,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.aarush.vole.data.security.SmartImportResult
 import com.aarush.vole.data.security.VaultStore
 import com.aarush.vole.ui.theme.ThemeMode
 import com.aarush.vole.ui.theme.VoleThemeTokens
@@ -26,6 +31,7 @@ fun QuotaSettingsScreen(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     onThemeChange: (ThemeMode) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var gem by remember { mutableStateOf(vault.geminiApiKey) }
     var orKey by remember { mutableStateOf(vault.openRouterApiKey) }
     var groq by remember { mutableStateOf(vault.groqApiKey) }
@@ -38,7 +44,49 @@ fun QuotaSettingsScreen(
     var envBlob by remember { mutableStateOf("") }
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
+    fun syncFromVault() {
+        gem = vault.geminiApiKey
+        orKey = vault.openRouterApiKey
+        groq = vault.groqApiKey
+        mistral = vault.mistralApiKey
+        chutes = vault.chutesApiKey
+        cohere = vault.cohereApiKey
+        cfToken = vault.cloudflareApiToken
+        cfAccount = vault.cloudflareAccountId
+        bridgeTok = vault.termuxSecret
+    }
+
+    fun applySmartImport(rawText: String) {
+        val result: SmartImportResult = vault.smartImportEnv(rawText)
+        if (result.sortedLabels.isNotEmpty()) {
+            syncFromVault()
+            envBlob = ""
+            val skipped = if (result.unrecognizedLines > 0) " (${result.unrecognizedLines} unrecognized line(s) skipped)" else ""
+            statusMsg = "Sorted & saved ${result.sortedLabels.size} key(s): ${result.sortedLabels.joinToString(", ")}$skipped"
+        } else {
+            statusMsg = "No recognizable API keys or KEY=VALUE entries found."
+        }
+    }
+
+    val envFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        }.onSuccess { text ->
+            if (text.isBlank()) {
+                statusMsg = "Selected file is empty."
+            } else {
+                applySmartImport(text)
+            }
+        }.onFailure { err ->
+            statusMsg = "Could not read file: ${err.message ?: "unknown error"}"
+        }
+    }
+
     val activeCount = listOf(gem, orKey, groq, mistral, chutes, cohere, cfToken).count { it.isNotBlank() }
+    val crispShape = RoundedCornerShape(6.dp)
 
     Column(
         modifier = Modifier
@@ -84,7 +132,7 @@ fun QuotaSettingsScreen(
                 OutlinedButton(
                     onClick = { onThemeChange(m) },
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = crispShape,
                     border = BorderStroke(1.dp, if (selected) VoleThemeTokens.colors.ink else VoleThemeTokens.colors.hairline)
                 ) {
                     Text(m.name.lowercase().replaceFirstChar { it.uppercase() }, color = if (selected) VoleThemeTokens.colors.ink else VoleThemeTokens.colors.muted)
@@ -93,24 +141,69 @@ fun QuotaSettingsScreen(
         }
 
         HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
+        Text("Smart .env & Key Auto-Router", style = MaterialTheme.typography.labelMedium, color = VoleThemeTokens.colors.muted)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, VoleThemeTokens.colors.hairline, crispShape)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "Upload a .env file or paste raw keys / KEY=VALUE lines. Vole automatically detects prefixes (AQ.A, AIza, sk-or-, gsk_, mstrl_, cpk_, 64-hex Termux) and sorts each key into its slot.",
+                style = MaterialTheme.typography.bodySmall,
+                color = VoleThemeTokens.colors.muted
+            )
+            OutlinedButton(
+                onClick = { envFilePicker.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = crispShape,
+                border = BorderStroke(1.dp, VoleThemeTokens.colors.ink)
+            ) {
+                Text("Upload .env file", fontWeight = FontWeight.Medium, color = VoleThemeTokens.colors.ink)
+            }
+            OutlinedTextField(
+                value = envBlob,
+                onValueChange = { envBlob = it; statusMsg = null },
+                label = { Text("Paste .env or raw API keys (one per line)") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+                shape = crispShape
+            )
+            Button(
+                onClick = { applySmartImport(envBlob) },
+                enabled = envBlob.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = crispShape,
+                colors = ButtonDefaults.buttonColors(containerColor = VoleThemeTokens.colors.ink, contentColor = VoleThemeTokens.colors.paper)
+            ) {
+                Text("Auto-sort & save", fontWeight = FontWeight.SemiBold)
+            }
+            statusMsg?.let {
+                HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = VoleThemeTokens.colors.ink)
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
         Text("Encrypted Keystore (AES-256-GCM)", style = MaterialTheme.typography.labelMedium, color = VoleThemeTokens.colors.muted)
 
-        SecretField("Gemini API Key", gem) { gem = it; statusMsg = null }
-        SecretField("OpenRouter API Key", orKey) { orKey = it; statusMsg = null }
-        SecretField("Groq API Key", groq) { groq = it; statusMsg = null }
-        SecretField("Mistral API Key", mistral) { mistral = it; statusMsg = null }
-        SecretField("Chutes.ai API Key", chutes) { chutes = it; statusMsg = null }
-        SecretField("Cohere API Key", cohere) { cohere = it; statusMsg = null }
-        SecretField("Cloudflare API Token", cfToken) { cfToken = it; statusMsg = null }
+        SecretField("Gemini API Key", gem, crispShape) { gem = it; statusMsg = null }
+        SecretField("OpenRouter API Key", orKey, crispShape) { orKey = it; statusMsg = null }
+        SecretField("Groq API Key", groq, crispShape) { groq = it; statusMsg = null }
+        SecretField("Mistral API Key", mistral, crispShape) { mistral = it; statusMsg = null }
+        SecretField("Chutes.ai API Key", chutes, crispShape) { chutes = it; statusMsg = null }
+        SecretField("Cohere API Key", cohere, crispShape) { cohere = it; statusMsg = null }
+        SecretField("Cloudflare API Token", cfToken, crispShape) { cfToken = it; statusMsg = null }
         OutlinedTextField(
             value = cfAccount,
             onValueChange = { cfAccount = it; statusMsg = null },
             label = { Text("Cloudflare Account ID") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            shape = RoundedCornerShape(12.dp)
+            shape = crispShape
         )
-        SecretField("Termux HMAC Secret", bridgeTok) { bridgeTok = it; statusMsg = null }
+        SecretField("Termux HMAC Secret", bridgeTok, crispShape) { bridgeTok = it; statusMsg = null }
 
         Button(
             onClick = {
@@ -126,51 +219,25 @@ fun QuotaSettingsScreen(
                 vault.cloudflareApiToken = cfToken
                 vault.cloudflareAccountId = cfAccount
                 vault.termuxSecret = bridgeTok
-                statusMsg = "Saved to encrypted vault."
+                statusMsg = "Saved $activeCount cloud provider(s) to encrypted vault."
             },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = crispShape,
             colors = ButtonDefaults.buttonColors(containerColor = VoleThemeTokens.colors.ink, contentColor = VoleThemeTokens.colors.paper)
         ) {
             Text("Save to vault", fontWeight = FontWeight.SemiBold)
         }
-
-        HorizontalDivider(thickness = 1.dp, color = VoleThemeTokens.colors.hairline)
-        Text("Bulk import from .env", style = MaterialTheme.typography.labelMedium, color = VoleThemeTokens.colors.muted)
-        OutlinedTextField(
-            value = envBlob,
-            onValueChange = { envBlob = it; statusMsg = null },
-            label = { Text("Paste KEY=VALUE lines") },
-            minLines = 2,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-        OutlinedButton(
-            onClick = {
-                val imported = vault.importEnvText(envBlob)
-                if (imported > 0) {
-                    gem = vault.geminiApiKey; orKey = vault.openRouterApiKey; groq = vault.groqApiKey
-                    mistral = vault.mistralApiKey; chutes = vault.chutesApiKey; cohere = vault.cohereApiKey
-                    cfToken = vault.cloudflareApiToken; cfAccount = vault.cloudflareAccountId; bridgeTok = vault.termuxSecret
-                    envBlob = ""
-                    statusMsg = "Imported $imported key(s) into encrypted vault."
-                } else {
-                    statusMsg = "No matching KEY=VALUE entries found."
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, VoleThemeTokens.colors.hairline)
-        ) {
-            Text("Import .env keys", color = VoleThemeTokens.colors.ink)
-        }
-        statusMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = VoleThemeTokens.colors.muted) }
         Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun SecretField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun SecretField(
+    label: String,
+    value: String,
+    shape: RoundedCornerShape,
+    onValueChange: (String) -> Unit
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -178,6 +245,6 @@ private fun SecretField(label: String, value: String, onValueChange: (String) ->
         visualTransformation = PasswordVisualTransformation(),
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        shape = RoundedCornerShape(12.dp)
+        shape = shape
     )
 }

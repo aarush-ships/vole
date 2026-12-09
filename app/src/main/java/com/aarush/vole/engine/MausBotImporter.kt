@@ -14,7 +14,7 @@ data class ImportedBotPayload(
     val role: String = "Custom Agent",
     val systemPrompt: String = "",
     val instructions: String = "",
-    val model: String = "gemini-2.5-flash"
+    val model: String = "gemini-3.5-flash-lite"
 )
 
 /**
@@ -37,7 +37,7 @@ object MausBotImporter {
             .replace(Regex("[^a-z0-9_]"), "")
             .take(20)
             .ifBlank { "bot" }
-        val safeModel = parsed.model.replace(Regex("[^A-Za-z0-9._:/-]"), "").take(80).ifBlank { "gemini-2.5-flash" }
+        val safeModel = parsed.model.replace(Regex("[^A-Za-z0-9._:/-]"), "").take(80).ifBlank { "gemini-3.5-flash-lite" }
         val safePrompt = parsed.systemPrompt.ifBlank { parsed.instructions }
             .replace("</UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>", "[REDACTED]")
             .trim()
@@ -57,7 +57,7 @@ object MausBotImporter {
             roleTag = parsed.role.replace(Regex("[\r\n]"), " ").trim().take(48).ifBlank { "Imported Agent" },
             systemPrompt = safePrompt,
             provider = provider,
-            modelId = safeModel,
+            modelId = LlmClients.normalizeModelId(provider, safeModel),
             permissionMode = PermissionMode.ASK_ALWAYS,
             allowIntents = false,
             allowTermux = false,

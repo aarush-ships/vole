@@ -186,10 +186,10 @@ class QuotaGovernor(
             dailyCap = 50,
             rpmCap = 12,
             softReserve = 5,
-            defaultModel = "deepseek/deepseek-r1:free",
+            defaultModel = "openrouter/free",
             fallbackModels = listOf(
-                "meta-llama/llama-3.3-70b-instruct:free",
-                "qwen/qwen-2.5-coder-32b-instruct:free"
+                "nvidia/nemotron-3-ultra-550b-a55b:free",
+                "google/gemma-4-31b-it:free"
             )
         )
 
@@ -197,15 +197,16 @@ class QuotaGovernor(
             dailyCap = 250,
             rpmCap = 10,
             softReserve = 20,
-            defaultModel = "gemini-2.5-flash",
-            fallbackModels = listOf("gemini-3.5-flash-lite")
+            defaultModel = "gemini-3.5-flash-lite",
+            fallbackModels = listOf("gemini-3.6-flash")
         )
 
         val GROQ_FREE_DEFAULT = ProviderQuotaConfig(
             dailyCap = 1000,
             rpmCap = 30,
             softReserve = 50,
-            defaultModel = "llama-3.3-70b-versatile"
+            defaultModel = "llama-3.3-70b-versatile",
+            fallbackModels = listOf("llama-3.1-8b-instant")
         )
 
         val MISTRAL_FREE_DEFAULT = ProviderQuotaConfig(
@@ -219,21 +220,24 @@ class QuotaGovernor(
             dailyCap = 500,
             rpmCap = 20,
             softReserve = 25,
-            defaultModel = "deepseek-ai/DeepSeek-R1"
+            defaultModel = "Qwen/Qwen3.8-27B-TEE",
+            fallbackModels = listOf("moonshotai/Kimi-K2.6-TEE")
         )
 
         val COHERE_FREE_DEFAULT = ProviderQuotaConfig(
             dailyCap = 100,
             rpmCap = 10,
             softReserve = 10,
-            defaultModel = "command-a-03-2025"
+            defaultModel = "command-a-plus-05-2026",
+            fallbackModels = listOf("command-a-03-2025")
         )
 
         val CLOUDFLARE_FREE_DEFAULT = ProviderQuotaConfig(
             dailyCap = 400,
             rpmCap = 20,
             softReserve = 20,
-            defaultModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+            defaultModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            fallbackModels = listOf("@cf/meta/llama-3.1-8b-instruct-fast")
         )
     }
 }

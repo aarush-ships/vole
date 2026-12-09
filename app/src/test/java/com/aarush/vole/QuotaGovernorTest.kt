@@ -13,7 +13,7 @@ class QuotaGovernorTest {
     fun openRouterOverflowsToGeminiAt50Cap() {
         val route = governor.decideRoute(
             requestedProvider = ProviderKind.OPENROUTER_FREE,
-            requestedModel = "deepseek/deepseek-r1:free",
+            requestedModel = "openrouter/free",
             openRouterToday = 50,
             openRouterMinute = 0,
             geminiToday = 12,
@@ -31,7 +31,7 @@ class QuotaGovernorTest {
     fun openRouterWarnsNearSoftCap() {
         val route = governor.decideRoute(
             requestedProvider = ProviderKind.OPENROUTER_FREE,
-            requestedModel = "deepseek/deepseek-r1:free",
+            requestedModel = "openrouter/free",
             openRouterToday = 46,
             openRouterMinute = 1,
             geminiToday = 0,
@@ -47,7 +47,7 @@ class QuotaGovernorTest {
     fun geminiMinuteCapReturnsBackoff() {
         val route = governor.decideRoute(
             requestedProvider = ProviderKind.GEMINI_FREE,
-            requestedModel = "gemini-2.5-flash",
+            requestedModel = "gemini-3.5-flash-lite",
             openRouterToday = 0,
             openRouterMinute = 0,
             geminiToday = 20,
@@ -62,7 +62,7 @@ class QuotaGovernorTest {
     fun multiRouterFailsOverToGroqWhenGeminiAndOpenRouterCapped() {
         val route = governor.decideMultiRoute(
             requestedProvider = ProviderKind.OPENROUTER_FREE,
-            requestedModel = "deepseek/deepseek-r1:free",
+            requestedModel = "openrouter/free",
             dailyCounts = mapOf(
                 ProviderKind.OPENROUTER_FREE to 50,
                 ProviderKind.GEMINI_FREE to 250,

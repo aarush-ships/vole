@@ -13,6 +13,7 @@ import com.aarush.vole.tools.TermuxBridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class VoleApp : Application() {
@@ -33,9 +34,13 @@ class VoleApp : Application() {
 
     private suspend fun seedDefaultRoster() {
         val dao = db.dao()
-        val existingPilot = dao.getBot("bot_pilot")
-        if (existingPilot != null && existingPilot.modelId == "gemini-2.5-flash-lite") {
-            dao.upsertBot(existingPilot.copy(modelId = "gemini-3.5-flash-lite"))
+        // Auto-migrate any existing bots (seeded or user-created) off retired model IDs.
+        val existingBots = dao.observeBots().first()
+        existingBots.forEach { bot ->
+            val migrated = LlmClients.normalizeModelId(bot.provider, bot.modelId)
+            if (migrated != bot.modelId) {
+                dao.upsertBot(bot.copy(modelId = migrated))
+            }
         }
         if (dao.getBot("bot_shell") != null) return
 
@@ -47,7 +52,7 @@ class VoleApp : Application() {
                 roleTag = "Termux Dev & Shell",
                 systemPrompt = "Pragmatic Linux/Termux engineer. Batch read-only checks into one /v1/batch call whenever possible.",
                 provider = ProviderKind.GEMINI_FREE,
-                modelId = "gemini-2.5-flash",
+                modelId = "gemini-3.5-flash-lite",
                 permissionMode = PermissionMode.AUTO_SAFE,
                 allowIntents = true,
                 allowTermux = true,
@@ -73,7 +78,7 @@ class VoleApp : Application() {
                 roleTag = "Deep Analyst",
                 systemPrompt = "High-signal researcher running on OpenRouter free tier. Answer thoroughly in one heavy request.",
                 provider = ProviderKind.OPENROUTER_FREE,
-                modelId = "deepseek/deepseek-r1:free",
+                modelId = "openrouter/free",
                 permissionMode = PermissionMode.READ_ONLY,
                 allowIntents = true,
                 allowTermux = true,

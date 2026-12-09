@@ -35,7 +35,7 @@ fun BotStudioScreen(
     var roleTag by remember { mutableStateOf(existing?.roleTag ?: "") }
     var systemPrompt by remember { mutableStateOf(existing?.systemPrompt ?: "") }
     var provider by remember { mutableStateOf(existing?.provider ?: ProviderKind.GEMINI_FREE) }
-    var modelId by remember { mutableStateOf(existing?.modelId ?: "gemini-2.5-flash") }
+    var modelId by remember { mutableStateOf(existing?.modelId ?: QuotaGovernor.defaultModelFor(ProviderKind.GEMINI_FREE)) }
     var permMode by remember { mutableStateOf(existing?.permissionMode ?: PermissionMode.AUTO_SAFE) }
     var allowIntents by remember { mutableStateOf(existing?.allowIntents ?: true) }
     var allowTermux by remember { mutableStateOf(existing?.allowTermux ?: true) }

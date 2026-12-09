@@ -7,6 +7,11 @@ import androidx.security.crypto.MasterKey
 import com.aarush.vole.BuildConfig
 import com.aarush.vole.data.db.ProviderKind
 
+data class SmartImportResult(
+    val sortedLabels: List<String>,
+    val unrecognizedLines: Int
+)
+
 class VaultStore(ctx: Context) {
     private val prefs: SharedPreferences
 
@@ -92,31 +97,98 @@ class VaultStore(ctx: Context) {
 
     fun hasAnyApiKey(): Boolean = availableCloudProviders().isNotEmpty()
 
-    /** Parses KEY=VALUE lines (like .env) into the encrypted vault. Returns count of keys updated. */
-    fun importEnvText(raw: String): Int {
-        var count = 0
-        raw.lineSequence().forEach { line ->
-            val clean = line.trim()
-            if (clean.isEmpty() || clean.startsWith("#") || "=" !in clean) return@forEach
-            val k = clean.substringBefore("=").trim().uppercase()
-            val v = clean.substringAfter("=").trim().trim('"', '\'')
-            if (v.isEmpty()) return@forEach
-            when (k) {
-                "GEMINI_API_KEY", "GOOGLE_API_KEY" -> { geminiApiKey = v; count++ }
-                "OPENROUTER_API_KEY" -> { openRouterApiKey = v; count++ }
-                "GROQ_API_KEY" -> { groqApiKey = v; count++ }
-                "MISTRAL_API_KEY" -> { mistralApiKey = v; count++ }
-                "CHUTES_API_KEY" -> { chutesApiKey = v; count++ }
-                "COHERE_API_KEY" -> { cohereApiKey = v; count++ }
-                "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN" -> { cloudflareApiToken = v; count++ }
-                "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID" -> { cloudflareAccountId = v; count++ }
-                "TERMUX_BRIDGE_TOKEN", "VOLE_SECRET" -> { termuxSecret = v; count++ }
+    /** Smartly classifies KEY=VALUE lines or raw keys by name & token signature, then saves into Vault. */
+    fun smartImportEnv(raw: String): SmartImportResult {
+        val (classified, unknownCount) = classifyAndSortEnv(raw)
+        val labels = mutableListOf<String>()
+        classified.forEach { (slot, value) ->
+            when (slot) {
+                SLOT_GEMINI -> { geminiApiKey = value; labels += "Gemini" }
+                SLOT_OPENROUTER -> { openRouterApiKey = value; labels += "OpenRouter" }
+                SLOT_GROQ -> { groqApiKey = value; labels += "Groq" }
+                SLOT_MISTRAL -> { mistralApiKey = value; labels += "Mistral" }
+                SLOT_CHUTES -> { chutesApiKey = value; labels += "Chutes" }
+                SLOT_COHERE -> { cohereApiKey = value; labels += "Cohere" }
+                SLOT_CF_TOKEN -> { cloudflareApiToken = value; labels += "Cloudflare Token" }
+                SLOT_CF_ACCOUNT -> { cloudflareAccountId = value; labels += "Cloudflare Account" }
+                SLOT_TERMUX -> { termuxSecret = value; labels += "Termux HMAC" }
             }
         }
-        return count
+        return SmartImportResult(sortedLabels = labels, unrecognizedLines = unknownCount)
     }
 
+    fun importEnvText(raw: String): Int = smartImportEnv(raw).sortedLabels.size
+
     companion object {
+        const val SLOT_GEMINI = "GEMINI"
+        const val SLOT_OPENROUTER = "OPENROUTER"
+        const val SLOT_GROQ = "GROQ"
+        const val SLOT_MISTRAL = "MISTRAL"
+        const val SLOT_CHUTES = "CHUTES"
+        const val SLOT_COHERE = "COHERE"
+        const val SLOT_CF_TOKEN = "CLOUDFLARE_TOKEN"
+        const val SLOT_CF_ACCOUNT = "CLOUDFLARE_ACCOUNT"
+        const val SLOT_TERMUX = "TERMUX"
+
+        private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
+        private val HEX_32 = Regex("^[0-9a-fA-F]{32}$")
+
+        fun classifyAndSortEnv(raw: String): Pair<Map<String, String>, Int> {
+            val out = linkedMapOf<String, String>()
+            var unknown = 0
+            raw.lineSequence().forEach { rawLine ->
+                var clean = rawLine.trim()
+                if (clean.isEmpty() || clean.startsWith("#")) return@forEach
+                if (clean.startsWith("export ")) clean = clean.removePrefix("export ").trim()
+
+                val hasEq = "=" in clean
+                val k = if (hasEq) clean.substringBefore("=").trim().uppercase() else ""
+                val rawVal = if (hasEq) clean.substringAfter("=").trim() else clean
+                val v = rawVal.trim('"', '\'').trim()
+                if (v.isEmpty()) return@forEach
+
+                val slot = classifyEntry(k, v)
+                if (slot != null) {
+                    out[slot] = v
+                } else {
+                    unknown++
+                }
+            }
+            return out to unknown
+        }
+
+        private fun classifyEntry(keyName: String, value: String): String? {
+            // 1. Explicit env key-name match
+            when (keyName) {
+                "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_KEY" -> return SLOT_GEMINI
+                "OPENROUTER_API_KEY", "OPENROUTER_KEY" -> return SLOT_OPENROUTER
+                "GROQ_API_KEY", "GROQ_KEY" -> return SLOT_GROQ
+                "MISTRAL_API_KEY", "MISTRAL_KEY" -> return SLOT_MISTRAL
+                "CHUTES_API_KEY", "CHUTES_KEY" -> return SLOT_CHUTES
+                "COHERE_API_KEY", "COHERE_KEY" -> return SLOT_COHERE
+                "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARE_KEY" -> return SLOT_CF_TOKEN
+                "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID" -> return SLOT_CF_ACCOUNT
+                "TERMUX_BRIDGE_TOKEN", "TERMUX_HMAC_SECRET", "TERMUX_SECRET", "VOLE_SECRET" -> return SLOT_TERMUX
+            }
+
+            // 2. Smart token-signature auto-classification (for raw keys or custom variable names)
+            if (value.startsWith("AIza") || value.startsWith("AQ.A")) return SLOT_GEMINI
+            if (value.startsWith("sk-or-v1-") || value.startsWith("sk-or-")) return SLOT_OPENROUTER
+            if (value.startsWith("gsk_")) return SLOT_GROQ
+            if (value.startsWith("mstrl_")) return SLOT_MISTRAL
+            if (value.startsWith("cpk_")) return SLOT_CHUTES
+            if (HEX_64.matches(value)) return SLOT_TERMUX
+            if (HEX_32.matches(value)) return SLOT_CF_ACCOUNT
+
+            // 3. Soft key-name hint fallback for generic providers without unique prefixes
+            if (keyName.contains("COHERE") && value.length >= 20) return SLOT_COHERE
+            if ((keyName.contains("CLOUDFLARE") || keyName.startsWith("CF_")) && value.length >= 20) {
+                return if (keyName.contains("ACCOUNT")) SLOT_CF_ACCOUNT else SLOT_CF_TOKEN
+            }
+            if (keyName.contains("TERMUX") && value.length >= 16) return SLOT_TERMUX
+            return null
+        }
+
         private const val KEY_GEMINI = "gemini_api_key"
         private const val KEY_OPENROUTER = "openrouter_api_key"
         private const val KEY_GROQ = "groq_api_key"

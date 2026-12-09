@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
                                                     var activeModel = route.modelId
                                                     var advisory = route.advisory
                                                     var resp = app.llm.callHeavy(activeProvider, activeModel, app.vault.keyFor(activeProvider), sys, payload, app.vault.cloudflareAccountId)
-                                                    if (!resp.ok && (resp.httpCode == 404 || resp.httpCode == 429 || resp.httpCode in 500..504)) {
+                                                    if (!resp.ok) {
                                                         for (fallback in app.governor.runtimeFailoverCandidates(activeProvider, availableProviders)) {
                                                             val nextModel = QuotaGovernor.defaultModelFor(fallback)
                                                             val attempt = app.llm.callHeavy(fallback, nextModel, app.vault.keyFor(fallback), sys, payload, app.vault.cloudflareAccountId)

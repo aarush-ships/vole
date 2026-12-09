@@ -57,13 +57,27 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 recalledFacts = emptyList(),
                 recentHistory = emptyList()
             )
-            val res = clients.callHeavy(route.provider, route.modelId, key, sys, payload, vault.cloudflareAccountId)
+            var activeProvider = route.provider
+            var activeModel = route.modelId
+            var res = clients.callHeavy(activeProvider, activeModel, key, sys, payload, vault.cloudflareAccountId)
+            if (!res.ok) {
+                for (fallback in governor.runtimeFailoverCandidates(activeProvider, available)) {
+                    val nextModel = QuotaGovernor.defaultModelFor(fallback)
+                    val attempt = clients.callHeavy(fallback, nextModel, vault.keyFor(fallback), sys, payload, vault.cloudflareAccountId)
+                    if (attempt.ok) {
+                        activeProvider = fallback
+                        activeModel = nextModel
+                        res = attempt
+                        break
+                    }
+                }
+            }
             if (res.ok) {
                 val plan = HeavyRequestPlanner.parsePlan(res.rawText)
                 dao.logQuota(
                     QuotaLedgerEntity(
-                        provider = route.provider,
-                        modelId = route.modelId,
+                        provider = activeProvider,
+                        modelId = activeModel,
                         dayKey = dayKey,
                         minuteBucket = minuteBucket,
                         stepsCoalesced = plan.steps.size.coerceAtLeast(1),

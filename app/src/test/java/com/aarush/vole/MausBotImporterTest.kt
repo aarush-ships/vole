@@ -10,7 +10,7 @@ class MausBotImporterTest {
     @Test
     fun importedBotDefaultsToLeastPrivilegeWithAllLayersOff() {
         val raw = """```json
-{"name":"Researcher","handle":"scout2","role":"Analyst","instructions":"Be concise.","model":"deepseek/deepseek-r1:free"}
+{"name":"Researcher","handle":"scout2","role":"Analyst","instructions":"Be concise.","model":"openrouter/free"}
 ```"""
         val bot = MausBotImporter.parseToBot(raw).getOrThrow()
         assertEquals("Researcher", bot.name)

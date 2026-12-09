@@ -42,18 +42,13 @@ class LlmClients {
         userPayload: String,
         accountId: String = ""
     ): LlmCallResult = withContext(Dispatchers.IO) {
+        val resolvedModel = normalizeModelId(provider, modelId)
         when (provider) {
-            ProviderKind.GEMINI_FREE -> {
-                val safeGeminiModel = when (modelId.removePrefix("models/")) {
-                    "gemini-2.5-flash-lite" -> "gemini-3.5-flash-lite"
-                    else -> modelId.removePrefix("models/")
-                }
-                callGemini(safeGeminiModel, apiKey, systemInstruction, userPayload)
-            }
+            ProviderKind.GEMINI_FREE -> callGemini(resolvedModel, apiKey, systemInstruction, userPayload)
             ProviderKind.OPENROUTER_FREE -> callOpenAiCompatible(
                 endpoint = "https://openrouter.ai/api/v1/chat/completions",
                 providerLabel = "OpenRouter",
-                modelId = modelId,
+                modelId = resolvedModel,
                 apiKey = apiKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload,
@@ -65,7 +60,7 @@ class LlmClients {
             ProviderKind.GROQ_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.groq.com/openai/v1/chat/completions",
                 providerLabel = "Groq",
-                modelId = modelId,
+                modelId = resolvedModel,
                 apiKey = apiKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
@@ -73,7 +68,7 @@ class LlmClients {
             ProviderKind.MISTRAL_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.mistral.ai/v1/chat/completions",
                 providerLabel = "Mistral",
-                modelId = modelId,
+                modelId = resolvedModel,
                 apiKey = apiKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
@@ -81,7 +76,7 @@ class LlmClients {
             ProviderKind.CHUTES_FREE -> callOpenAiCompatible(
                 endpoint = "https://llm.chutes.ai/v1/chat/completions",
                 providerLabel = "Chutes",
-                modelId = modelId,
+                modelId = resolvedModel,
                 apiKey = apiKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
@@ -89,7 +84,7 @@ class LlmClients {
             ProviderKind.COHERE_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.cohere.ai/compatibility/v1/chat/completions",
                 providerLabel = "Cohere",
-                modelId = modelId,
+                modelId = resolvedModel,
                 apiKey = apiKey,
                 systemInstruction = systemInstruction,
                 userPayload = userPayload
@@ -102,7 +97,7 @@ class LlmClients {
                     callOpenAiCompatible(
                         endpoint = "https://api.cloudflare.com/client/v4/accounts/$safeAcct/ai/v1/chat/completions",
                         providerLabel = "Cloudflare",
-                        modelId = modelId,
+                        modelId = resolvedModel,
                         apiKey = apiKey,
                         systemInstruction = systemInstruction,
                         userPayload = userPayload
@@ -141,9 +136,7 @@ class LlmClients {
                 put("temperature", JsonPrimitive(0.2))
                 put("responseMimeType", JsonPrimitive("application/json"))
                 put("maxOutputTokens", JsonPrimitive(2048))
-                if (safeModel.contains("flash")) {
-                    put("thinkingConfig", buildJsonObject { put("thinkingBudget", JsonPrimitive(0)) })
-                }
+                // Gemini 3.5 Flash-Lite defaults to MINIMAL thinking; deprecated thinkingBudget causes 400.
             })
         }
 
@@ -222,6 +215,43 @@ class LlmClients {
             }
         }.getOrElse { err ->
             LlmCallResult(false, httpCode = -1, error = err.message ?: "Network error")
+        }
+    }
+
+    companion object {
+        private val RETIRED_GEMINI_MODELS = setOf(
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-preview-09-2025",
+            "gemini-2.0-flash",
+            "gemini-2.0-flash-lite",
+            "gemini-1.5-flash",
+            "gemini-1.5-pro"
+        )
+        private val RETIRED_OPENROUTER_MODELS = setOf(
+            "deepseek/deepseek-r1:free",
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "qwen/qwen-2.5-coder-32b-instruct:free",
+            "qwen/qwen3-coder:free",
+            "openai/gpt-oss-120b:free",
+            "poolside/laguna-s-2.1:free"
+        )
+        private val RETIRED_CHUTES_MODELS = setOf(
+            "deepseek-ai/DeepSeek-R1"
+        )
+
+        fun normalizeModelId(provider: ProviderKind, rawModel: String): String {
+            val trimmed = rawModel.trim().removePrefix("models/")
+            if (trimmed.isBlank()) return QuotaGovernor.defaultModelFor(provider)
+            return when (provider) {
+                ProviderKind.GEMINI_FREE ->
+                    if (trimmed in RETIRED_GEMINI_MODELS) "gemini-3.5-flash-lite" else trimmed
+                ProviderKind.OPENROUTER_FREE ->
+                    if (trimmed in RETIRED_OPENROUTER_MODELS) "openrouter/free" else trimmed
+                ProviderKind.CHUTES_FREE ->
+                    if (trimmed in RETIRED_CHUTES_MODELS) "Qwen/Qwen3.8-27B-TEE" else trimmed
+                else -> trimmed
+            }
         }
     }
 }
