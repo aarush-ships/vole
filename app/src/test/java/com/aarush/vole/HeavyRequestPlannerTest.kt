@@ -53,9 +53,9 @@ class HeavyRequestPlannerTest {
         assertFalse(compressed.contains("Oldest message"))
 
         val fts = HeavyRequestPlanner.sanitizeFtsQuery("Turn on DND & Chrome!")
-        assertTrue(fts.contains("fact:Turn"))
-        assertTrue(fts.contains("fact:DND"))
-        assertTrue(fts.contains("fact:Chrome"))
+        assertTrue(fts.contains("fact:turn"))
+        assertTrue(fts.contains("fact:dnd"))
+        assertTrue(fts.contains("fact:chrome"))
     }
 
     @Test
