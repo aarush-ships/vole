@@ -33,9 +33,11 @@ fun ControlCenterScreen(
     termuxPinging: Boolean = false,
     termuxStatusDetail: String? = null,
     accessibilityActive: Boolean,
+    turboModeEnabled: Boolean = false,
     killSwitchActive: Boolean,
     routines: List<RoutineEntity> = emptyList(),
     bots: List<BotEntity> = emptyList(),
+    onToggleTurboMode: (Boolean) -> Unit = {},
     onToggleRoutine: (RoutineEntity, Boolean) -> Unit = { _, _ -> },
     onAddRoutine: (RoutineEntity) -> Unit = {},
     onDeleteRoutine: (RoutineEntity) -> Unit = {},
@@ -47,6 +49,7 @@ fun ControlCenterScreen(
     val crispShape = RoundedCornerShape(VoleTokens.RadiusControl)
     val botMap = remember(bots) { bots.associateBy { it.id } }
 
+    var showTurboDialog by remember { mutableStateOf(false) }
     var showAddRoutine by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf("") }
     var newPrompt by remember { mutableStateOf("") }
@@ -58,6 +61,38 @@ fun ControlCenterScreen(
         if (bots.isNotEmpty() && (selectedBotId.isBlank() || bots.none { it.id == selectedBotId })) {
             selectedBotId = bots.first().id
         }
+    }
+
+    if (showTurboDialog) {
+        AlertDialog(
+            onDismissRequest = { showTurboDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.ink,
+            textContentColor = c.muted,
+            title = { Text("Pre-Approve Global Turbo Mode?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Enables autonomous sequential execution across all non-Read-Only agents. Intents, jailed Termux commands, and Accessibility UI actions (snapshot, tap, type, scroll) run without per-step approval cards (up to 6 observe-act passes).\n\nBackground routines, hard-blocked binaries/paths, and the Emergency Kill Switch remain enforced."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTurboDialog = false
+                        onToggleTurboMode(true)
+                    },
+                    shape = crispShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.paper)
+                ) {
+                    Text("Pre-Approve & Enable", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTurboDialog = false }) {
+                    Text("Cancel", color = c.muted)
+                }
+            }
+        )
     }
 
     Column(
@@ -102,9 +137,20 @@ fun ControlCenterScreen(
             ControlRow(
                 title = "Accessibility UI",
                 status = if (accessibilityActive) "Armed" else "Off",
-                detail = "Token-pruned screen snapshot (≤60 nodes) with 2-step observe-act loop.",
+                detail = "Token-pruned screen snapshot (≤60 nodes) with observe-act loop.",
                 actionLabel = "Configure",
                 onAction = onOpenAccessibilitySettings
+            )
+            HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+            ControlRow(
+                title = "Turbo Mode",
+                status = if (turboModeEnabled) "Armed · Pre-Approved" else "Off",
+                detail = "Pre-approve sequential tool chains (Intents, Termux, Accessibility UI) up to 6 passes without per-step cards.",
+                actionLabel = if (turboModeEnabled) "Disable" else "Pre-Approve",
+                onAction = {
+                    if (turboModeEnabled) onToggleTurboMode(false) else showTurboDialog = true
+                }
             )
 
             HorizontalDivider(thickness = 1.dp, color = c.hairline)

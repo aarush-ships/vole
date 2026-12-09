@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddComment
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Menu
@@ -52,6 +53,10 @@ fun ChatScreen(
     messages: List<MessageEntity>,
     approvals: List<ApprovalEntity>,
     thinking: Boolean = false,
+    turboEnabled: Boolean = false,
+    turboAvailable: Boolean = true,
+    onToggleTurbo: (Boolean) -> Unit = {},
+    onStopExecution: () -> Unit = {},
     hasGroqKey: Boolean = false,
     isRecording: Boolean = false,
     isTranscribing: Boolean = false,
@@ -88,6 +93,7 @@ fun ChatScreen(
     }
 
     var localVoiceError by remember { mutableStateOf<String?>(null) }
+    var showTurboDialog by remember { mutableStateOf(false) }
     val activeVoiceError = voiceError ?: localVoiceError
 
     val listState = rememberLazyListState()
@@ -121,6 +127,40 @@ fun ChatScreen(
     }
     LaunchedEffect(totalRows) {
         if (totalRows > 0) listState.animateScrollToItem(totalRows - 1)
+    }
+
+    if (showTurboDialog) {
+        AlertDialog(
+            onDismissRequest = { showTurboDialog = false },
+            containerColor = c.surface,
+            titleContentColor = c.ink,
+            textContentColor = c.muted,
+            title = {
+                Text("Pre-Approve Turbo Mode?", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Turbo Mode pre-approves Android intents, jailed Termux commands, and Accessibility UI actions (snapshot, tap, type, scroll) so the agent can execute multi-step sequences (up to 6 observe-act passes) without stopping for permission cards.\n\nThe Emergency Kill Switch and hard-blocked binaries/paths stay enforced."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showTurboDialog = false
+                        onToggleTurbo(true)
+                    },
+                    shape = crispShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.paper)
+                ) {
+                    Text("Pre-Approve & Enable", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTurboDialog = false }) {
+                    Text("Cancel", color = c.muted)
+                }
+            }
+        )
     }
 
     ModalNavigationDrawer(
@@ -237,6 +277,19 @@ fun ChatScreen(
                     Text(headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(headerSubtitle, style = MaterialTheme.typography.bodySmall, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (turboAvailable) {
+                    IconButton(
+                        onClick = {
+                            if (turboEnabled) onToggleTurbo(false) else showTurboDialog = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Bolt,
+                            contentDescription = if (turboEnabled) "Disable Turbo Mode" else "Enable Turbo Mode",
+                            tint = if (turboEnabled) c.accent else c.muted
+                        )
+                    }
+                }
                 IconButton(onClick = onNewChat) {
                     Icon(Icons.Outlined.AddComment, contentDescription = "New chat", tint = c.accent)
                 }
@@ -247,6 +300,50 @@ fun ChatScreen(
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = c.hairline)
+
+            if (turboEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(c.surfaceSubtle)
+                        .padding(horizontal = VoleTokens.PageMargin, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Bolt,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Turbo · Pre-approved autonomous sequence",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = { if (thinking) onStopExecution() else onToggleTurbo(false) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = if (thinking) "Stop" else "Disable",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (thinking) c.danger else c.muted
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = c.hairline)
+            }
 
             LazyColumn(
                 state = listState,
@@ -324,8 +421,12 @@ fun ChatScreen(
                 if (thinking) {
                     item(key = "thinking", contentType = "thinking") {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.muted)
-                            Text("$headerTitle is thinking…", style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = if (turboEnabled) c.accent else c.muted)
+                            Text(
+                                if (turboEnabled) "$headerTitle is running Turbo sequence…" else "$headerTitle is thinking…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = c.muted
+                            )
                         }
                     }
                 }
@@ -387,7 +488,7 @@ fun ChatScreen(
 
             Surface(
                 color = c.surface,
-                border = BorderStroke(1.dp, if (isRecording) c.danger else c.hairline),
+                border = BorderStroke(1.dp, if (isRecording) c.danger else if (turboEnabled) c.accent else c.hairline),
                 shape = RoundedCornerShape(VoleTokens.RadiusCard),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -405,6 +506,7 @@ fun ChatScreen(
                                 when {
                                     isRecording -> "Listening (Groq Whisper)… tap stop"
                                     isTranscribing -> "Transcribing audio…"
+                                    turboEnabled -> "Run Turbo task with $headerTitle…"
                                     else -> "Message $headerTitle…"
                                 },
                                 color = if (isRecording) c.danger else c.muted,

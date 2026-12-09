@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.aarush.vole.VoleApp
 import com.aarush.vole.data.db.MemoryFtsEntity
 import com.aarush.vole.data.db.MessageEntity
+import com.aarush.vole.data.db.PermissionMode
 import com.aarush.vole.data.db.ProviderKind
 import com.aarush.vole.data.db.QuotaLedgerEntity
 import com.aarush.vole.data.db.RoomEntity
@@ -43,6 +44,12 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 
             runCatching {
                 val bot = dao.getBot(routine.botId) ?: return@runCatching
+                // Unattended background routines never inherit Turbo pre-approval.
+                val backgroundMode = if (bot.permissionMode == PermissionMode.TURBO) {
+                    PermissionMode.AUTO_SAFE
+                } else {
+                    bot.permissionMode
+                }
                 val roomId = "dm_${bot.id}"
                 if (dao.getRoom(roomId) == null) {
                     dao.upsertRoom(
@@ -60,7 +67,7 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 if (bot.provider == ProviderKind.TERMUX_CLI) {
                     if (app != null && bot.allowTermux) {
                         val step = PlannedStep(layer = "termux", tool = "exec", args = mapOf("command" to routine.prompt))
-                        val risk = RiskClassifier.classify(step, bot.permissionMode, allowIntents = false, allowTermux = true, allowAccessibility = false)
+                        val risk = RiskClassifier.classify(step, backgroundMode, allowIntents = false, allowTermux = true, allowAccessibility = false)
                         if (risk.risk == ToolRisk.SAFE) {
                             val out = app.termux.exec(routine.prompt, approved = false)
                             dao.insertMessage(
@@ -137,7 +144,7 @@ class RoutineWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     if (app != null && bot.allowTermux) {
                         for (step in plan.steps) {
                             if (step.layer.equals("termux", ignoreCase = true)) {
-                                val risk = RiskClassifier.classify(step, bot.permissionMode, allowIntents = false, allowTermux = true, allowAccessibility = false)
+                                val risk = RiskClassifier.classify(step, backgroundMode, allowIntents = false, allowTermux = true, allowAccessibility = false)
                                 if (risk.risk == ToolRisk.SAFE) {
                                     val out = when (step.tool.lowercase()) {
                                         "files_list" -> app.termux.listFiles(step.args["path"].orEmpty())

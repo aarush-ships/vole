@@ -114,6 +114,10 @@ class VaultStore(ctx: Context) {
         get() = prefs.getString(KEY_THEME_MODE, "SYSTEM").orEmpty()
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value).apply()
 
+    var turboModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TURBO_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_TURBO_MODE, value).apply()
+
     var hasSeededDefaults: Boolean
         get() = prefs.getBoolean(KEY_SEEDED_DEFAULTS, false)
         set(value) = prefs.edit().putBoolean(KEY_SEEDED_DEFAULTS, value).apply()
@@ -260,6 +264,7 @@ class VaultStore(ctx: Context) {
         private const val KEY_TERMUX_SECRET = "termux_hmac_secret"
         private const val KEY_TERMUX_PORT = "termux_port"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_TURBO_MODE = "turbo_mode_enabled"
         private const val KEY_SEEDED_DEFAULTS = "has_seeded_defaults_v1"
     }
 }

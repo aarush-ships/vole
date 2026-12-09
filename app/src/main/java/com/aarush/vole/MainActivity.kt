@@ -28,7 +28,10 @@ import com.aarush.vole.ui.screens.*
 import com.aarush.vole.ui.theme.ThemeMode
 import com.aarush.vole.ui.theme.VoleTheme
 import com.aarush.vole.ui.theme.VoleThemeTokens
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -86,6 +89,9 @@ class MainActivity : ComponentActivity() {
                 var termuxStatusDetail by remember { mutableStateOf<String?>(null) }
                 val killed by KillSwitchService.killedState.collectAsState()
                 val accessibilityActive by VoleAccessibilityService.activeState.collectAsState()
+                var globalTurboEnabled by remember { mutableStateOf(app.vault.turboModeEnabled) }
+                var turboRooms by remember { mutableStateOf<Set<String>>(emptySet()) }
+                val runningJobs = remember { mutableStateMapOf<String, Job>() }
                 var orUsed by remember { mutableIntStateOf(0) }
                 var gemUsed by remember { mutableIntStateOf(0) }
                 var thinkingRooms by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -223,6 +229,8 @@ class MainActivity : ComponentActivity() {
                             if (leadBot != null) {
                                 val msgs by dao.observeMessages(roomId).collectAsState(initial = emptyList())
                                 val approvals by dao.observePendingApprovals(roomId).collectAsState(initial = emptyList())
+                                val roomTurboActive = (globalTurboEnabled || roomId in turboRooms || leadBot.permissionMode == PermissionMode.TURBO) &&
+                                    leadBot.permissionMode != PermissionMode.READ_ONLY
 
                                 suspend fun say(senderId: String, senderName: String, body: String) {
                                     dao.insertMessage(MessageEntity(roomId = roomId, senderId = senderId, senderName = senderName, isUser = false, body = body))
@@ -238,9 +246,13 @@ class MainActivity : ComponentActivity() {
                                     followUpContext: String? = null,
                                     pass: Int = 1
                                 ) {
+                                    val isTurboForBot = (globalTurboEnabled || roomId in turboRooms || target.permissionMode == PermissionMode.TURBO) &&
+                                        target.permissionMode != PermissionMode.READ_ONLY
+                                    val effectiveMode = if (isTurboForBot) PermissionMode.TURBO else target.permissionMode
+
                                     if (target.provider == ProviderKind.TERMUX_CLI) {
                                         val step = PlannedStep(layer = "termux", tool = "exec", args = mapOf("command" to prompt))
-                                        val risk = RiskClassifier.classify(step, target.permissionMode, target.allowIntents, target.allowTermux, target.allowAccessibility)
+                                        val risk = RiskClassifier.classify(step, effectiveMode, target.allowIntents, target.allowTermux, target.allowAccessibility)
                                         if (risk.risk == ToolRisk.BLOCKED) {
                                             guardSays("Blocked Termux CLI command: ${risk.reason}")
                                         } else if (risk.risk == ToolRisk.CONFIRM) {
@@ -255,7 +267,7 @@ class MainActivity : ComponentActivity() {
                                                 riskReason = risk.reason
                                             ))
                                         } else {
-                                            toolSays(step, executeStep(app, step, approved = false))
+                                            toolSays(step, executeStep(app, step, approved = isTurboForBot))
                                         }
                                         return
                                     }
@@ -285,7 +297,14 @@ class MainActivity : ComponentActivity() {
                                                 .take(6)
                                                 .reversed()
                                                 .map { it.senderName to it.body }
-                                            val sys = HeavyRequestPlanner.buildSystemInstruction(target.name, target.systemPrompt, target.allowIntents, target.allowTermux, target.allowAccessibility)
+                                            val sys = HeavyRequestPlanner.buildSystemInstruction(
+                                                botName = target.name,
+                                                botPersona = target.systemPrompt,
+                                                allowIntents = target.allowIntents,
+                                                allowTermux = target.allowTermux,
+                                                allowAccessibility = target.allowAccessibility,
+                                                turboMode = isTurboForBot
+                                            )
                                             val payload = HeavyRequestPlanner.buildHeavyUserPayload(prompt, facts, recent, untrustedContext = followUpContext)
                                             var activeProvider = route.provider
                                             var activeModel = route.modelId
@@ -326,7 +345,11 @@ class MainActivity : ComponentActivity() {
                                             val stepOutputs = mutableListOf<String>()
                                             val baseTime = System.currentTimeMillis()
                                             for ((index, step) in plan.steps.withIndex()) {
-                                                val risk = RiskClassifier.classify(step, target.permissionMode, target.allowIntents, target.allowTermux, target.allowAccessibility)
+                                                if (KillSwitchService.isKilled.get()) {
+                                                    guardSays("Stopped: kill switch is active.")
+                                                    break
+                                                }
+                                                val risk = RiskClassifier.classify(step, effectiveMode, target.allowIntents, target.allowTermux, target.allowAccessibility)
                                                 val stopOnError = !step.onError.equals("continue", ignoreCase = true)
                                                 val remaining = plan.steps.size - index - 1
                                                 if (risk.risk == ToolRisk.BLOCKED) {
@@ -352,15 +375,20 @@ class MainActivity : ComponentActivity() {
                                                     waitingOnApproval = true
                                                     continue
                                                 }
-                                                val out = executeStep(app, step, approved = false)
+                                                val out = executeStep(app, step, approved = isTurboForBot)
                                                 toolSays(step, out)
                                                 stepOutputs.add("${step.layer}.${step.tool}: ${out.output.take(1200)}")
                                                 if (!out.ok && stopOnError) {
                                                     if (remaining > 0) guardSays("Stopped: ${step.layer}.${step.tool} failed, so $remaining remaining step(s) were skipped.")
                                                     break
                                                 }
+                                                if (remaining > 0 || plan.needsFollowUp) {
+                                                    val settleMs = uiSettleDelayMs(step)
+                                                    if (settleMs > 0L) delay(settleMs)
+                                                }
                                             }
-                                            if (plan.needsFollowUp && pass < 2 && !waitingOnApproval && stepOutputs.isNotEmpty()) {
+                                            val maxPasses = if (isTurboForBot) MAX_TURBO_PASSES else MAX_NORMAL_PASSES
+                                            if (plan.needsFollowUp && pass < maxPasses && !waitingOnApproval && stepOutputs.isNotEmpty() && !KillSwitchService.isKilled.get()) {
                                                 runSingleBotTurn(target, prompt, excludeMessageId = excludeMessageId, followUpContext = stepOutputs.joinToString("\n---\n"), pass = pass + 1)
                                             }
                                         }
@@ -371,7 +399,7 @@ class MainActivity : ComponentActivity() {
                                 val headerSubtitle = if (activeRoom.isGroup) {
                                     memberBots.joinToString(" · ") { "@${it.handle}" }
                                 } else {
-                                    "${leadBot.modelId} · 1-heavy-request"
+                                    "${leadBot.modelId} · ${if (roomTurboActive) "turbo" else "1-heavy-request"}"
                                 }
                                 val isRoomThinking = roomId in thinkingRooms
 
@@ -425,6 +453,28 @@ class MainActivity : ComponentActivity() {
                                     messages = msgs,
                                     approvals = approvals,
                                     thinking = isRoomThinking,
+                                    turboEnabled = roomTurboActive,
+                                    turboAvailable = leadBot.permissionMode != PermissionMode.READ_ONLY,
+                                    onToggleTurbo = { enable ->
+                                        if (enable) {
+                                            turboRooms = turboRooms + roomId
+                                        } else {
+                                            turboRooms = turboRooms - roomId
+                                            if (globalTurboEnabled) {
+                                                globalTurboEnabled = false
+                                                app.vault.turboModeEnabled = false
+                                            }
+                                            if (leadBot.permissionMode == PermissionMode.TURBO) {
+                                                scope.launch {
+                                                    dao.upsertBot(leadBot.copy(permissionMode = PermissionMode.AUTO_SAFE))
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onStopExecution = {
+                                        runningJobs.remove(roomId)?.cancel()
+                                        thinkingRooms = thinkingRooms - roomId
+                                    },
                                     hasGroqKey = app.vault.groqApiKey.isNotBlank(),
                                     isRecording = isRecording,
                                     isTranscribing = isTranscribing,
@@ -465,7 +515,7 @@ class MainActivity : ComponentActivity() {
                                     onSend = onSend@{ prompt ->
                                         if (roomId in thinkingRooms) return@onSend
                                         thinkingRooms = thinkingRooms + roomId
-                                        scope.launch {
+                                        val job = scope.launch {
                                             try {
                                                 val priorCount = dao.countMessages(roomId)
                                                 val userMsgId = dao.insertMessage(
@@ -490,12 +540,16 @@ class MainActivity : ComponentActivity() {
                                                 for (target in targets) {
                                                     runSingleBotTurn(target, prompt, excludeMessageId = userMsgId)
                                                 }
+                                            } catch (_: CancellationException) {
+                                                guardSays("Stopped active sequence.")
                                             } catch (err: Exception) {
                                                 guardSays("Unexpected error: ${err.message ?: "request failed"}")
                                             } finally {
+                                                runningJobs.remove(roomId)
                                                 thinkingRooms = thinkingRooms - roomId
                                             }
                                         }
+                                        runningJobs[roomId] = job
                                     },
                                     onApprove = { item ->
                                         scope.launch {
@@ -559,9 +613,15 @@ class MainActivity : ComponentActivity() {
                                     termuxPinging = termuxPinging,
                                     termuxStatusDetail = termuxStatusDetail,
                                     accessibilityActive = accessibilityActive,
+                                    turboModeEnabled = globalTurboEnabled,
                                     killSwitchActive = killed,
                                     routines = routines,
                                     bots = bots,
+                                    onToggleTurboMode = { next ->
+                                        globalTurboEnabled = next
+                                        app.vault.turboModeEnabled = next
+                                        if (!next) turboRooms = emptySet()
+                                    },
                                     onToggleRoutine = { rt, enabled ->
                                         scope.launch {
                                             dao.upsertRoutine(rt.copy(enabled = enabled))
@@ -580,7 +640,15 @@ class MainActivity : ComponentActivity() {
                                             RoutineScheduler.sync(this@MainActivity, dao.enabledRoutines())
                                         }
                                     },
-                                    onToggleKillSwitch = { KillSwitchService.setKilled(this@MainActivity, !killed) },
+                                    onToggleKillSwitch = {
+                                        val nextKilled = !killed
+                                        KillSwitchService.setKilled(this@MainActivity, nextKilled)
+                                        if (nextKilled) {
+                                            runningJobs.values.forEach { it.cancel() }
+                                            runningJobs.clear()
+                                            thinkingRooms = emptySet()
+                                        }
+                                    },
                                     onPingTermux = {
                                         if (!termuxPinging) {
                                             termuxPinging = true
@@ -643,6 +711,18 @@ class MainActivity : ComponentActivity() {
         else KillSwitchService.start(this)
     }
 
+    private fun uiSettleDelayMs(step: PlannedStep): Long = when (step.layer.lowercase()) {
+        "intent" -> when (step.tool.lowercase()) {
+            "open_app", "open_settings" -> 850L
+            else -> 0L
+        }
+        "accessibility" -> when (step.tool.lowercase()) {
+            "tap", "type", "scroll", "back", "home", "recents" -> 550L
+            else -> 0L
+        }
+        else -> 0L
+    }
+
     private suspend fun executeStep(app: VoleApp, step: PlannedStep, approved: Boolean): ToolExecResult =
         withContext(Dispatchers.IO) {
             if (KillSwitchService.isKilled.get()) return@withContext ToolExecResult(false, "Blocked: kill switch is active.")
@@ -654,10 +734,16 @@ class MainActivity : ComponentActivity() {
                     else -> app.termux.exec(step.args["command"].orEmpty(), approved)
                 }
                 "accessibility" -> {
+                    val tool = step.tool.lowercase()
+                    if (tool == "wait") {
+                        val ms = step.args["ms"]?.toLongOrNull()?.coerceIn(200L, 3_000L) ?: 700L
+                        delay(ms)
+                        return@withContext ToolExecResult(true, "Waited ${ms}ms")
+                    }
                     val svc = VoleAccessibilityService.activeInstance
                         ?: return@withContext ToolExecResult(false, "Accessibility service not enabled. Turn on Vole Phone Control in Control → Configure.")
-                    when (step.tool.lowercase()) {
-                        "snapshot" -> ToolExecResult(true, svc.compactUiSnapshot())
+                    when (tool) {
+                        "snapshot", "screenshot" -> ToolExecResult(true, svc.compactUiSnapshot())
                         "tap" -> svc.tapByLabel(step.args["label"].orEmpty())
                         "type" -> svc.typeIntoFocused(step.args["text"].orEmpty())
                         "scroll" -> svc.scroll(step.args["direction"].orEmpty())
@@ -668,4 +754,9 @@ class MainActivity : ComponentActivity() {
                 else -> ToolExecResult(false, "Unknown layer: ${step.layer}")
             }
         }
+
+    companion object {
+        private const val MAX_NORMAL_PASSES = 2
+        private const val MAX_TURBO_PASSES = 6
+    }
 }

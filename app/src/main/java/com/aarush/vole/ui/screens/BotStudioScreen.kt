@@ -278,24 +278,41 @@ fun BotStudioScreen(
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Permissions & 3-layer access", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             PermissionMode.entries.forEach { m ->
                 val selected = permMode == m
+                val isTurbo = m == PermissionMode.TURBO
                 OutlinedButton(
                     onClick = { permMode = m },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     shape = crispShape,
-                    border = BorderStroke(1.dp, if (selected) c.ink else c.hairline)
+                    border = BorderStroke(1.dp, if (selected) (if (isTurbo) c.accent else c.ink) else c.hairline)
                 ) {
                     Text(
-                        m.name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() },
-                        color = if (selected) c.ink else c.muted,
+                        when (m) {
+                            PermissionMode.ASK_ALWAYS -> "Ask Always"
+                            PermissionMode.AUTO_SAFE -> "Auto Safe"
+                            PermissionMode.TURBO -> "Turbo"
+                            PermissionMode.READ_ONLY -> "Read Only"
+                        },
+                        color = if (selected) (if (isTurbo) c.accent else c.ink) else c.muted,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
+        if (permMode == PermissionMode.TURBO) {
+            Text(
+                "Turbo pre-approves enabled Intents, jailed Termux commands, and Accessibility UI sequences (up to 6 passes) without per-step cards. Kill switch and hard-blocks stay enforced.",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.accent
+            )
         }
         ToggleRow("Layer 1 · Android Intents", allowIntents) { allowIntents = it }
         ToggleRow("Layer 2 · Termux Bridge", allowTermux) { allowTermux = it }

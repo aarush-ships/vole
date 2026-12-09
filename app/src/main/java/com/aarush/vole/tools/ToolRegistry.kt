@@ -65,6 +65,11 @@ object RiskClassifier {
             PermissionMode.READ_ONLY -> if (base.risk == ToolRisk.SAFE) base else RiskAssessment(ToolRisk.BLOCKED, "Bot is in Read-Only mode.")
             PermissionMode.ASK_ALWAYS -> RiskAssessment(ToolRisk.CONFIRM, "Bot policy requires approval for every action.")
             PermissionMode.AUTO_SAFE -> base
+            PermissionMode.TURBO -> if (base.risk == ToolRisk.CONFIRM) {
+                RiskAssessment(ToolRisk.SAFE, "Turbo Mode: pre-approved (${base.reason})")
+            } else {
+                base
+            }
         }
     }
 
@@ -130,7 +135,8 @@ object RiskClassifier {
     }
 
     private fun classifyAccessibility(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
-        "snapshot", "scroll", "back", "home", "recents" -> RiskAssessment(ToolRisk.SAFE, "Non-destructive UI navigation/inspection.")
+        "snapshot", "screenshot", "wait", "scroll", "back", "home", "recents" ->
+            RiskAssessment(ToolRisk.SAFE, "Non-destructive UI navigation/inspection.")
         "tap", "type" -> {
             val label = (step.args["label"].orEmpty() + " " + step.args["text"].orEmpty()).lowercase()
             val hit = sensitiveUiKeywords.firstOrNull { label.contains(it) }

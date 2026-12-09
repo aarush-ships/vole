@@ -15,7 +15,7 @@ enum class ProviderKind {
     CLOUDFLARE_FREE,
     TERMUX_CLI
 }
-enum class PermissionMode { ASK_ALWAYS, AUTO_SAFE, READ_ONLY }
+enum class PermissionMode { ASK_ALWAYS, AUTO_SAFE, TURBO, READ_ONLY }
 enum class ApprovalStatus { PENDING, APPROVED, DENIED, EXPIRED }
 
 @Entity(tableName = "bots")
