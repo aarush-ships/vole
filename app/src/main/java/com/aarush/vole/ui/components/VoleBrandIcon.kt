@@ -17,13 +17,17 @@ import com.aarush.vole.ui.theme.VoleTokens
 
 @Composable
 fun VoleBrandIcon(size: Dp = 36.dp, modifier: Modifier = Modifier) {
+    // Theme colors are read here; the Canvas draw block isn't a composable scope.
+    val ink = VoleThemeTokens.colors.ink
+    val paper = VoleThemeTokens.colors.paper
+    val accent = VoleThemeTokens.colors.accent
     Canvas(modifier = modifier.size(size)) {
         val k = this.size.minDimension / 512f
-        drawRoundRect(color = VoleThemeTokens.colors.ink, cornerRadius = CornerRadius(112f * k, 112f * k))
-        drawCircle(color = VoleThemeTokens.colors.paper, radius = 46f * k, center = Offset(176f * k, 176f * k))
-        drawCircle(color = VoleThemeTokens.colors.ink, radius = 22f * k, center = Offset(176f * k, 176f * k))
-        drawCircle(color = VoleThemeTokens.colors.paper, radius = 46f * k, center = Offset(336f * k, 176f * k))
-        drawCircle(color = VoleThemeTokens.colors.ink, radius = 22f * k, center = Offset(336f * k, 176f * k))
+        drawRoundRect(color = ink, cornerRadius = CornerRadius(112f * k, 112f * k))
+        drawCircle(color = paper, radius = 46f * k, center = Offset(176f * k, 176f * k))
+        drawCircle(color = ink, radius = 22f * k, center = Offset(176f * k, 176f * k))
+        drawCircle(color = paper, radius = 46f * k, center = Offset(336f * k, 176f * k))
+        drawCircle(color = ink, radius = 22f * k, center = Offset(336f * k, 176f * k))
 
         val head = Path().apply {
             moveTo(150f * k, 230f * k)
@@ -33,17 +37,17 @@ fun VoleBrandIcon(size: Dp = 36.dp, modifier: Modifier = Modifier) {
             cubicTo(194f * k, 362f * k, 150f * k, 302f * k, 150f * k, 230f * k)
             close()
         }
-        drawPath(head, color = VoleThemeTokens.colors.paper)
-        drawCircle(color = VoleThemeTokens.colors.ink, radius = 13f * k, center = Offset(212f * k, 244f * k))
-        drawCircle(color = VoleThemeTokens.colors.ink, radius = 13f * k, center = Offset(300f * k, 244f * k))
+        drawPath(head, color = paper)
+        drawCircle(color = ink, radius = 13f * k, center = Offset(212f * k, 244f * k))
+        drawCircle(color = ink, radius = 13f * k, center = Offset(300f * k, 244f * k))
 
         val nose = Path().apply {
             moveTo(239f * k, 283f * k)
             lineTo(256f * k, 300f * k)
             lineTo(273f * k, 283f * k)
         }
-        drawPath(nose, color = VoleThemeTokens.colors.ink, style = Stroke(width = 11f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(VoleThemeTokens.colors.ink, Offset(235f * k, 327f * k), Offset(277f * k, 327f * k), strokeWidth = 10f * k, cap = StrokeCap.Round)
-        drawCircle(color = VoleThemeTokens.colors.accent, radius = 15f * k, center = Offset(392f * k, 120f * k))
+        drawPath(nose, color = ink, style = Stroke(width = 11f * k, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(ink, Offset(235f * k, 327f * k), Offset(277f * k, 327f * k), strokeWidth = 10f * k, cap = StrokeCap.Round)
+        drawCircle(color = accent, radius = 15f * k, center = Offset(392f * k, 120f * k))
     }
 }
