@@ -107,7 +107,7 @@ class VaultStore(ctx: Context) {
         set(value) = prefs.edit().putString(KEY_TERMUX_SECRET, value.trim()).apply()
 
     var termuxPort: Int
-        get() = prefs.getInt(KEY_TERMUX_PORT, 8765)
+        get() = prefs.getInt(KEY_TERMUX_PORT, DEFAULT_TERMUX_PORT)
         set(value) = prefs.edit().putInt(KEY_TERMUX_PORT, value.coerceIn(1024, 65535)).apply()
 
     var themeMode: String
@@ -181,6 +181,7 @@ class VaultStore(ctx: Context) {
         const val SLOT_CF_ACCOUNT = "CLOUDFLARE_ACCOUNT"
         const val SLOT_TERMUX = "TERMUX"
         const val SLOT_TERMUX_PORT = "TERMUX_PORT"
+        const val DEFAULT_TERMUX_PORT = 8765
 
         private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
         private val HEX_32 = Regex("^[0-9a-fA-F]{32}$")
