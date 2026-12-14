@@ -59,19 +59,57 @@ class RiskClassifierTest {
     }
 
     @Test
-    fun turboModePreApprovesConfirmTierActions() {
-        val tap = PlannedStep("accessibility", "tap", mapOf("label" to "Send"))
+    fun turboModePreApprovesOrdinaryConfirmTierActions() {
+        val tap = PlannedStep("accessibility", "tap", mapOf("label" to "Next"))
         val alarm = PlannedStep("intent", "set_alarm", mapOf("hour" to "7", "minute" to "30"))
-        val termux = PlannedStep("termux", "exec", mapOf("command" to "curl https://example.com"))
+        val termux = PlannedStep("termux", "exec", mapOf("command" to "mkdir notes"))
 
         val tapRes = RiskClassifier.classify(tap, PermissionMode.TURBO)
-        val alarmRes = RiskClassifier.classify(alarm, PermissionMode.TURBO)
-        val termuxRes = RiskClassifier.classify(termux, PermissionMode.TURBO)
-
         assertEquals(ToolRisk.SAFE, tapRes.risk)
         assertTrue(tapRes.reason.contains("Turbo", ignoreCase = true))
-        assertEquals(ToolRisk.SAFE, alarmRes.risk)
-        assertEquals(ToolRisk.SAFE, termuxRes.risk)
+        assertEquals(ToolRisk.SAFE, RiskClassifier.classify(alarm, PermissionMode.TURBO).risk)
+        assertEquals(ToolRisk.SAFE, RiskClassifier.classify(termux, PermissionMode.TURBO).risk)
+    }
+
+    @Test
+    fun turboNeverPreApprovesSensitiveActions() {
+        val steps = listOf(
+            PlannedStep("accessibility", "tap", mapOf("label" to "Send")),
+            PlannedStep("accessibility", "type", mapOf("text" to "OTP 123456")),
+            PlannedStep("accessibility", "snapshot"),
+            PlannedStep("intent", "clipboard_get"),
+            PlannedStep("termux", "exec", mapOf("command" to "python3 script.py")),
+            PlannedStep("termux", "exec", mapOf("command" to "curl https://example.com")),
+            PlannedStep("termux", "termux_api", mapOf("command" to "termux-clipboard-get")),
+            PlannedStep("termux", "termux_api", mapOf("command" to "termux-notification-list")),
+            PlannedStep("termux", "batch", mapOf("commands" to "mkdir out\npython3 x.py")),
+        )
+        for (step in steps) {
+            assertEquals("${step.tool} ${step.args}", ToolRisk.CONFIRM, RiskClassifier.classify(step, PermissionMode.TURBO).risk)
+        }
+    }
+
+    @Test
+    fun sensitiveReadsNeedApprovalInAutoSafe() {
+        for (step in listOf(
+            PlannedStep("accessibility", "screenshot"),
+            PlannedStep("accessibility", "snapshot"),
+            PlannedStep("intent", "clipboard_get"),
+            PlannedStep("termux", "termux_api", mapOf("command" to "termux-clipboard-get")),
+            PlannedStep("termux", "termux_api", mapOf("command" to "termux-notification-list")),
+        )) {
+            assertEquals(step.tool, ToolRisk.CONFIRM, RiskClassifier.classify(step, PermissionMode.AUTO_SAFE).risk)
+        }
+    }
+
+    @Test
+    fun readOnlyCommandsCannotFollowSymlinksOrWrite() {
+        for (cmd in listOf("tree -o out.txt", "tree -alo out.txt", "tree -l", "grep -rR secret .", "grep -R x .", "du -L .")) {
+            val step = PlannedStep("termux", "exec", mapOf("command" to cmd))
+            assertEquals(cmd, ToolRisk.BLOCKED, RiskClassifier.classify(step, PermissionMode.AUTO_SAFE).risk)
+        }
+        val ok = PlannedStep("termux", "exec", mapOf("command" to "grep -rn todo ."))
+        assertEquals(ToolRisk.SAFE, RiskClassifier.classify(ok, PermissionMode.AUTO_SAFE).risk)
     }
 
     @Test
@@ -96,10 +134,8 @@ class RiskClassifierTest {
     }
 
     @Test
-    fun accessibilityScreenshotAliasAndWaitAreSafe() {
-        val screenshot = PlannedStep("accessibility", "screenshot")
+    fun waitIsSafe() {
         val wait = PlannedStep("accessibility", "wait", mapOf("ms" to "800"))
-        assertEquals(ToolRisk.SAFE, RiskClassifier.classify(screenshot, PermissionMode.AUTO_SAFE).risk)
         assertEquals(ToolRisk.SAFE, RiskClassifier.classify(wait, PermissionMode.AUTO_SAFE).risk)
     }
 }

@@ -5,7 +5,13 @@ import com.aarush.vole.engine.PlannedStep
 
 enum class ToolRisk { SAFE, CONFIRM, BLOCKED }
 
-data class RiskAssessment(val risk: ToolRisk, val reason: String)
+/**
+ * [alwaysConfirm] marks actions that need a human every time, even in Turbo mode:
+ * reads that can expose private data to the model provider (screen contents,
+ * clipboard, notifications), sensitive UI targets, arbitrary code execution,
+ * network transfers, and messaging, calls, contacts, location, camera or microphone.
+ */
+data class RiskAssessment(val risk: ToolRisk, val reason: String, val alwaysConfirm: Boolean = false)
 
 object RiskClassifier {
     private val sensitiveUiKeywords = setOf(
@@ -30,7 +36,17 @@ object RiskClassifier {
         "cat", "head", "tail", "wc", "stat", "file", "du", "which",
         "grep", "rg", "find", "tree", "jq", "ps", "id",
         "termux-battery-status", "termux-wifi-connectioninfo", "termux-volume",
-        "termux-brightness", "termux-clipboard-get", "termux-notification-list"
+        "termux-brightness"
+    )
+    /** Read-only, but may return OTPs, messages or banking data. */
+    private val sensitiveReadTermuxBins = setOf("termux-clipboard-get", "termux-notification-list")
+    /** Run arbitrary code, move data over the network, or reach people and sensors. */
+    private val alwaysConfirmTermuxBins = setOf(
+        "python", "python3", "node", "npm", "npx", "pip", "pip3", "sqlite3",
+        "curl", "wget", "git", "claude", "codex", "crush", "opencode", "grok",
+        "termux-sms-send", "termux-sms-list", "termux-contact-list", "termux-call-log",
+        "termux-location", "termux-camera-photo", "termux-microphone-record",
+        "termux-telephony-call", "termux-share", "termux-open-url"
     )
     private val blockedFindFlags = setOf(
         "-exec", "-execdir", "-delete", "-ok", "-okdir",
@@ -65,7 +81,7 @@ object RiskClassifier {
             PermissionMode.READ_ONLY -> if (base.risk == ToolRisk.SAFE) base else RiskAssessment(ToolRisk.BLOCKED, "Bot is in Read-Only mode.")
             PermissionMode.ASK_ALWAYS -> RiskAssessment(ToolRisk.CONFIRM, "Bot policy requires approval for every action.")
             PermissionMode.AUTO_SAFE -> base
-            PermissionMode.TURBO -> if (base.risk == ToolRisk.CONFIRM) {
+            PermissionMode.TURBO -> if (base.risk == ToolRisk.CONFIRM && !base.alwaysConfirm) {
                 RiskAssessment(ToolRisk.SAFE, "Turbo Mode: pre-approved (${base.reason})")
             } else {
                 base
@@ -74,7 +90,8 @@ object RiskClassifier {
     }
 
     private fun classifyIntent(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
-        "open_app", "open_settings", "clipboard_get", "workspace_read" -> RiskAssessment(ToolRisk.SAFE, "Non-destructive Android intent.")
+        "open_app", "open_settings", "workspace_read" -> RiskAssessment(ToolRisk.SAFE, "Non-destructive Android intent.")
+        "clipboard_get" -> RiskAssessment(ToolRisk.CONFIRM, "Reading the clipboard can expose passwords or OTPs; approval required.", alwaysConfirm = true)
         "prefill_whatsapp", "prefill_sms", "prefill_email", "set_alarm", "set_dnd", "add_calendar", "clipboard_set", "workspace_write" ->
             RiskAssessment(ToolRisk.CONFIRM, "Modifies device state or drafts external message.")
         else -> RiskAssessment(ToolRisk.BLOCKED, "Unsupported intent tool: ${step.tool}")
@@ -90,6 +107,7 @@ object RiskClassifier {
             } else {
                 val each = cmds.map { classifyTermuxCommand(it) }
                 each.firstOrNull { it.risk == ToolRisk.BLOCKED }
+                    ?: each.firstOrNull { it.risk == ToolRisk.CONFIRM && it.alwaysConfirm }
                     ?: each.firstOrNull { it.risk == ToolRisk.CONFIRM }
                     ?: RiskAssessment(ToolRisk.SAFE, "Read-only Termux batch.")
             }
@@ -125,6 +143,13 @@ object RiskClassifier {
         if (rawBin == "rg" && args.any { it == "--pre" || it.startsWith("--pre=") || it == "--pre-glob" || it.startsWith("--pre-glob=") || it == "-L" || it == "--follow" }) {
             return RiskAssessment(ToolRisk.BLOCKED, "rg --pre/--follow is blocked.")
         }
+        symlinkOrWriteFlag(rawBin, args)?.let { return RiskAssessment(ToolRisk.BLOCKED, it) }
+        if (rawBin in sensitiveReadTermuxBins) {
+            return RiskAssessment(ToolRisk.CONFIRM, "'$rawBin' can expose OTPs or private messages; approval required.", alwaysConfirm = true)
+        }
+        if (rawBin in alwaysConfirmTermuxBins) {
+            return RiskAssessment(ToolRisk.CONFIRM, "'$rawBin' runs code, uses the network or reaches people; approval required every time.", alwaysConfirm = true)
+        }
         if (rawBin in safeTermuxBins) {
             if (args.any { it.startsWith("/") || it.contains("..") || it.startsWith("~") }) {
                 return RiskAssessment(ToolRisk.BLOCKED, "Read-only command cannot target paths outside workspace.")
@@ -134,14 +159,35 @@ object RiskClassifier {
         return RiskAssessment(ToolRisk.CONFIRM, "Termux command '$rawBin' requires approval.")
     }
 
+    /** True when a short-flag cluster such as -rRn contains [letter]. */
+    private fun hasShortFlag(args: List<String>, letter: Char): Boolean =
+        args.any { it.startsWith("-") && !it.startsWith("--") && letter in it.drop(1) }
+
+    /** Mirrors termux-bridge/policy.py: read-only bins must not follow symlinks or write files. */
+    private fun symlinkOrWriteFlag(bin: String, args: List<String>): String? = when (bin) {
+        "grep" -> if (hasShortFlag(args, 'R') || args.any { it == "--dereference-recursive" }) "grep -R follows symlinks out of the workspace." else null
+        "tree" -> when {
+            hasShortFlag(args, 'o') || args.any { it.startsWith("--output") } -> "tree -o writes a file; read-only commands cannot write."
+            hasShortFlag(args, 'l') || hasShortFlag(args, 'R') || args.any { it == "--follow" } -> "tree -l/-R follows symlinks or writes files."
+            else -> null
+        }
+        "du", "ls" -> if (hasShortFlag(args, 'L') || args.any { it == "--dereference" }) "$bin -L follows symlinks out of the workspace." else null
+        else -> null
+    }
+
     private fun classifyAccessibility(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
-        "snapshot", "screenshot", "wait", "scroll", "back", "home", "recents" ->
+        "snapshot", "screenshot" -> RiskAssessment(
+            ToolRisk.CONFIRM,
+            "Reading the screen sends its contents (possibly OTPs, messages or banking details) to the model provider; approval required.",
+            alwaysConfirm = true
+        )
+        "wait", "scroll", "back", "home", "recents" ->
             RiskAssessment(ToolRisk.SAFE, "Non-destructive UI navigation/inspection.")
         "tap", "type" -> {
             val label = (step.args["label"].orEmpty() + " " + step.args["text"].orEmpty()).lowercase()
             val hit = sensitiveUiKeywords.firstOrNull { label.contains(it) }
             if (hit != null) {
-                RiskAssessment(ToolRisk.CONFIRM, "Sensitive UI target matched '$hit' — explicit approval required.")
+                RiskAssessment(ToolRisk.CONFIRM, "Sensitive UI target matched '$hit' — explicit approval required.", alwaysConfirm = true)
             } else {
                 RiskAssessment(ToolRisk.CONFIRM, "On-screen UI mutation requires approval.")
             }

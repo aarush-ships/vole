@@ -38,6 +38,11 @@ SAFE_TERMUX_API = frozenset({
     "termux-wifi-connectioninfo",
     "termux-volume",
     "termux-brightness",
+})
+
+# Read-only, but these can return OTPs, private messages or banking alerts,
+# which would then be sent to the model provider. Always ask first.
+SENSITIVE_READ_TERMUX_API = frozenset({
     "termux-clipboard-get",
     "termux-notification-list",
 })
@@ -167,6 +172,31 @@ def _extract_attached_path(flag: str) -> str | None:
     return None
 
 
+def _has_short_flag(args: Sequence[str], letter: str) -> bool:
+    """True when a short-flag cluster such as -rRn contains ``letter``."""
+    return any(a.startswith("-") and not a.startswith("--") and letter in a[1:] for a in args)
+
+
+def _symlink_or_write_flag(exe: str, args: Sequence[str]) -> str | None:
+    """Read-only binaries must not follow symlinks out of the jail or write files.
+
+    Short flags are checked inside clusters too, so ``grep -rR`` and ``tree -alo``
+    are caught, not just the exact strings ``-R`` and ``-o``.
+    """
+    if exe == "grep":
+        if _has_short_flag(args, "R") or "--dereference-recursive" in args:
+            return "grep -R follows symlinks out of the workspace"
+    elif exe == "tree":
+        if _has_short_flag(args, "o") or any(a.startswith("--output") for a in args):
+            return "tree -o writes a file; read-only commands cannot write"
+        if _has_short_flag(args, "l") or _has_short_flag(args, "R") or "--follow" in args:
+            return "tree -l/-R follows symlinks or writes files"
+    elif exe in ("du", "ls"):
+        if _has_short_flag(args, "L") or "--dereference" in args:
+            return f"{exe} -L follows symlinks out of the workspace"
+    return None
+
+
 def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     cmd = raw_cmd.strip()
     if not cmd:
@@ -238,8 +268,12 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
     ):
         return PolicyDecision(RiskTier.BLOCKED, "rg --pre/--follow/-z is blocked")
 
-    if exe in ("grep", "tree", "du") and any(flag in ("-L", "--follow", "-l") and exe != "grep" or (exe == "grep" and flag in ("-R", "--dereference-recursive")) for flag in argv[1:]):
-        return PolicyDecision(RiskTier.BLOCKED, f"symlink-following flag on '{exe}' is blocked")
+    flag_problem = _symlink_or_write_flag(exe, argv[1:])
+    if flag_problem:
+        return PolicyDecision(RiskTier.BLOCKED, flag_problem)
+
+    if exe in SENSITIVE_READ_TERMUX_API:
+        return PolicyDecision(RiskTier.CONFIRM, f"'{exe}' can expose OTPs or private messages; approval required", argv)
 
     if exe in SAFE_TERMUX_API:
         return PolicyDecision(RiskTier.SAFE, "read-only Termux:API query", argv)

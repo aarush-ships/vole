@@ -197,6 +197,20 @@ class RedTeamSecurityTests(unittest.TestCase):
             decision = evaluate_command(cmd, self.ws)
             self.assertEqual(decision.tier, RiskTier.BLOCKED, f"Audit bypass not blocked: {cmd}")
 
+    def test_read_only_bins_cannot_write_or_follow_symlinks(self) -> None:
+        for cmd in ("tree -o out.txt", "tree -alo out.txt", "tree -l", "grep -rR secret .",
+                    "grep -Rn secret .", "grep --dereference-recursive x .", "du -L .", "ls -lL"):
+            decision = evaluate_command(cmd, self.ws)
+            self.assertEqual(decision.tier, RiskTier.BLOCKED, f"not blocked: {cmd}")
+        self.assertEqual(evaluate_command("grep -rn hello .", self.ws).tier, RiskTier.SAFE)
+        self.assertEqual(evaluate_command("tree -L 2", self.ws).tier, RiskTier.SAFE)
+        self.assertFalse((self.ws / "out.txt").exists())
+
+    def test_sensitive_reads_require_approval(self) -> None:
+        for cmd in ("termux-clipboard-get", "termux-notification-list"):
+            self.assertEqual(evaluate_command(cmd, self.ws).tier, RiskTier.CONFIRM, cmd)
+        self.assertEqual(evaluate_command("termux-battery-status", self.ws).tier, RiskTier.SAFE)
+
     def test_wget_injects_zero_redirects(self) -> None:
         decision = evaluate_command("wget https://example.com/file.txt", self.ws)
         self.assertEqual(decision.tier, RiskTier.CONFIRM)

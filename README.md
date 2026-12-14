@@ -18,6 +18,7 @@ Desktop agent apps like OpenMausBot treat your phone as a remote control for a l
   1. **Layer 1 — Android Intents:** App launcher, WhatsApp/SMS/Email pre-fill, Alarms, Calendar events, Share Sheet ingestion, app-scoped workspace files, and `EXTRA_IS_SENSITIVE` clipboard masking.
   2. **Layer 2 — Hardened Termux Bridge (`127.0.0.1`):** Zero-dependency Python 3.11 daemon with HMAC-SHA256 + timestamp + 128-bit nonce replay protection, workspace path/symlink jail, SSRF blocker, `/v1/batch` runner, and `Termux:API` support.
   3. **Layer 3 — Accessibility Service ("Phone Use"):** Token-pruned UI hierarchy snapshots (capped at 60 interactive nodes), tap, type, scroll, and back/home navigation with mandatory Allow/Deny cards on sensitive UI labels (`Pay`, `Send`, `UPI`, `OTP`, `Confirm`, `Delete`) and a persistent **Kill Switch** notification.
+- **Approval model:** Every action is SAFE (runs), CONFIRM (shows an Allow/Deny card) or BLOCKED. Reading the screen, the clipboard or notifications always needs approval, because that text can hold OTPs, messages or banking details and would otherwise go to the model provider. **Turbo mode** pre-approves ordinary CONFIRM steps, but only on the first pass, which is planned from your own request. It never pre-approves sensitive reads, sensitive UI targets, code execution (`python3`, `node`, …), network transfers (`curl`, `git`, …), or messaging, calls, contacts, location, camera or microphone. Once tool or screen output is fed back to the model, approvals return, because that text is untrusted and may contain prompt injection.
 - **Proactive Extras:** One-command Termux installer (`termux-bridge/setup_bridge.sh`), group rooms with `@bot` routing and burst coalescing, `WorkManager` 1-request scheduled routines, and Android Keystore AES-256-GCM encrypted secret storage.
 
 ## UI Preview
@@ -37,7 +38,7 @@ Copy the generated 256-bit HMAC secret from `~/.vole/.vole_secret` into **Vole �
 
 ### 2. Build & Test
 ```bash
-# Run Termux bridge unit + Red-Team adversarial security tests (17 tests)
+# Run Termux bridge unit + Red-Team adversarial security tests (25 tests)
 python3 -m unittest discover -s termux-bridge/tests -v
 
 # Run Android Kotlin unit tests & assemble debug APK

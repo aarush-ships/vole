@@ -248,7 +248,15 @@ class MainActivity : ComponentActivity() {
                                 ) {
                                     val isTurboForBot = (globalTurboEnabled || roomId in turboRooms || target.permissionMode == PermissionMode.TURBO) &&
                                         target.permissionMode != PermissionMode.READ_ONLY
-                                    val effectiveMode = if (isTurboForBot) PermissionMode.TURBO else target.permissionMode
+                                    // Turbo only pre-approves steps planned from the user's own request.
+                                    // Once tool or screen output is fed back (a follow-up pass), that text
+                                    // is untrusted and may contain prompt injection, so approvals return.
+                                    val turboThisPass = isTurboForBot && followUpContext == null
+                                    val effectiveMode = when {
+                                        turboThisPass -> PermissionMode.TURBO
+                                        target.permissionMode == PermissionMode.TURBO -> PermissionMode.AUTO_SAFE
+                                        else -> target.permissionMode
+                                    }
 
                                     if (target.provider == ProviderKind.TERMUX_CLI) {
                                         val step = PlannedStep(layer = "termux", tool = "exec", args = mapOf("command" to prompt))
@@ -267,7 +275,7 @@ class MainActivity : ComponentActivity() {
                                                 riskReason = risk.reason
                                             ))
                                         } else {
-                                            toolSays(step, executeStep(app, step, approved = isTurboForBot))
+                                            toolSays(step, executeStep(app, step, approved = turboThisPass))
                                         }
                                         return
                                     }
@@ -375,7 +383,7 @@ class MainActivity : ComponentActivity() {
                                                     waitingOnApproval = true
                                                     continue
                                                 }
-                                                val out = executeStep(app, step, approved = isTurboForBot)
+                                                val out = executeStep(app, step, approved = turboThisPass)
                                                 toolSays(step, out)
                                                 stepOutputs.add("${step.layer}.${step.tool}: ${out.output.take(1200)}")
                                                 if (!out.ok && stopOnError) {
