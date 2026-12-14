@@ -6,6 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 class VoleConverters {
     @TypeConverter fun fromProvider(v: ProviderKind): String = v.name
@@ -30,7 +32,7 @@ class VoleConverters {
         MemoryFtsEntity::class
     ],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(VoleConverters::class)
 abstract class VoleDatabase : RoomDatabase() {
@@ -39,9 +41,20 @@ abstract class VoleDatabase : RoomDatabase() {
     companion object {
         @Volatile private var instance: VoleDatabase? = null
 
+        /** v2 (0.2.0) only added indexes on messages, approvals and quota_ledger. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_messages_roomId_createdAt` ON `messages` (`roomId`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_approvals_roomId_status_createdAt` ON `approvals` (`roomId`, `status`, `createdAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_quota_ledger_provider_dayKey` ON `quota_ledger` (`provider`, `dayKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_quota_ledger_provider_minuteBucket` ON `quota_ledger` (`provider`, `minuteBucket`)")
+            }
+        }
+
         fun get(ctx: Context): VoleDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, VoleDatabase::class.java, "vole.db")
-                .fallbackToDestructiveMigration()
+                // Keep bots, chats, memory and routines across updates.
+                .addMigrations(MIGRATION_1_2)
                 .build()
                 .also { instance = it }
         }

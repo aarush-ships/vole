@@ -70,6 +70,12 @@ android {
     }
 }
 
+ksp {
+    // Export Room schemas so every database version is recorded in git and
+    // migrations can be written and tested against it. Commit app/schemas/.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
     implementation(composeBom)
