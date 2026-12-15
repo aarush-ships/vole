@@ -16,6 +16,16 @@ plugins {
 }
 
 android {
+    sourceSets {
+        // Room schema JSONs go in debug assets: Robolectric unit tests read the app's merged
+        // assets (not test assets), and debug-only keeps them out of release APKs.
+        getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
     namespace = "com.aarush.vole"
     compileSdk = 35
 
@@ -102,4 +112,10 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Robolectric + Room tests for reboot, restore, upgrade and approval paths
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.test.ext:junit-ktx:1.2.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("androidx.room:room-testing:2.6.1")
 }
