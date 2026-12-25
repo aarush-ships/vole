@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vole — pocket AI agent team for Android and Termux</title>
+<meta name="description" content="Vole runs a multi-agent AI roster natively on Android, controlling the phone through Intents, a hardened Termux bridge and an Accessibility service, tuned for Gemini and OpenRouter free tiers.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Vole — pocket AI agent team for Android and Termux">
+<meta property="og:description" content="Vole runs a multi-agent AI roster natively on Android, controlling the phone through Intents, a hardened Termux bridge and an Accessibility service, tuned for Gemini and OpenRouter free tiers.">
+<meta property="og:url" content="https://aarush-ships.github.io/vole/">
+
+<meta name="theme-color" content="#f6f5f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121210" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="https://aarush-ships.github.io/vole/">
+<link rel="icon" href="./vole-logo.svg">
+<link rel="preload" href="./fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="./fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+<script>(function(){try{var t=localStorage.getItem('theme')}catch(e){}if(!t)t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+<link rel="stylesheet" href="./style.css">
+
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+<a class="back" href="https://aarush-ships.github.io/"><span class="long">← aarush-ships.github.io</span><span class="short">← Home</span></a>
+<span class="name">vole</span>
+<span class="spacer"></span>
+<a class="gh" href="https://github.com/aarush-ships/vole">GitHub</a>
+<button class="toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false"><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+</div></header>
+<main id="main">
+<section class="hero"><div class="wrap">
+<h1>Vole</h1>
+<p class="lede">A local-first AI agent team that runs on your Android phone, not on a laptop.</p>
+<p class="sub">Kotlin, Jetpack Compose and Room on the phone, plus a dependency-free Python 3.11 bridge in Termux.</p>
+<div class="actions">
+<a class="btn primary" href="https://github.com/aarush-ships/vole/releases/latest">Download APK</a>
+<a class="btn" href="https://github.com/aarush-ships/vole">View on GitHub</a>
+</div></div></section>
+<section id="preview"><div class="wrap"><h2>Preview</h2><div class="shots phone"><figure><img src="./img/01-roster.png" alt="Vole bot roster with the free-tier quota HUD" width="669" height="1351" loading="lazy" decoding="async"><figcaption>Bot roster and quota HUD</figcaption></figure><figure><img src="./img/02-chat-approval.png" alt="Vole chat with a single heavy request and an Allow/Deny approval card" width="669" height="1351" loading="lazy" decoding="async"><figcaption>Heavy-request chat and approval</figcaption></figure><figure><img src="./img/03-phone-control.png" alt="Vole three-layer phone control screen" width="669" height="1351" loading="lazy" decoding="async"><figcaption>3-layer phone control</figcaption></figure><figure><img src="./img/04-quota-engine.png" alt="Vole quota governor and vault settings" width="669" height="1351" loading="lazy" decoding="async"><figcaption>Quota governor and vault</figcaption></figure><figure><img src="./img/05-dark-mode-cards.png" alt="Vole cards in dark mode" width="669" height="1351" loading="lazy" decoding="async"><figcaption>Dark mode</figcaption></figure><figure><img src="./img/06-bot-studio.png" alt="Vole bot studio for configuring an agent" width="669" height="1351" loading="lazy" decoding="async"><figcaption>Bot studio</figcaption></figure></div></div></section>
+<section id="why"><div class="wrap"><h2>Why I built it</h2><p>Desktop agent apps treat your phone as a remote control for a laptop. Vole runs the whole agent roster on the phone itself, and plans each task as one request so it fits inside free-tier API limits.</p></div></section>
+<section id="how"><div class="wrap"><h2>How it works</h2><dl class="rows"><div class="row"><dt>One heavy request</dt><dd>Instead of 8–12 small round-trips per task against OpenRouter's 50 requests/day free limit, the model returns one JSON bundle of up to 10 steps, run locally in one pass. Live request tracking, a soft-cap warning at 45/50, overflow to Gemini's free tier, and <code>Retry-After</code> backoff.</dd></div><div class="row"><dt>Layer 1 · Intents</dt><dd>App launcher, WhatsApp/SMS/email pre-fill, alarms, calendar events, share-sheet input, app-scoped files and sensitive-clipboard masking.</dd></div><div class="row"><dt>Layer 2 · Termux bridge</dt><dd>A loopback-only Python daemon with HMAC-SHA256 signing, timestamp and nonce replay protection, a workspace path jail, an SSRF blocker and a <code>/v1/batch</code> runner. No root needed.</dd></div><div class="row"><dt>Layer 3 · Phone use</dt><dd>An Accessibility service that reads a pruned UI tree (max 60 nodes) and can tap, type and scroll. Labels like Pay, Send, UPI, OTP and Delete always need an Allow/Deny card, and a Kill Switch notification stays up.</dd></div><div class="row"><dt>Approvals</dt><dd>Every action is SAFE, CONFIRM or BLOCKED. Reading the screen, clipboard or notifications always asks first. Turbo mode pre-approves ordinary steps only on the first pass, never code execution, network transfers, messaging or sensitive reads.</dd></div></dl><p class="note">Screen and tool output is fenced as untrusted before it goes back to the model, to resist prompt injection. API keys live in Android Keystore encrypted storage.</p></div></section>
+<section id="install"><div class="wrap"><h2>Install</h2><p>Grab <code>Vole-*-debug.apk</code> and its <code>.sha256</code> checksum from the <a href="https://github.com/aarush-ships/vole/releases/latest">latest release</a> (Android 8.0 or newer). The current release is a debug build.</p><p class="term-label">Start the Termux bridge, on the phone</p><pre><code><span class="p">$ </span>cd termux-bridge
+<span class="p">$ </span>bash setup_bridge.sh</code></pre><p>Copy the generated secret from <code>~/.vole/.vole_secret</code> into <strong>Vole → Vault &amp; Quota</strong>.</p><p class="term-label">Build and test</p><pre><code><span class="p">$ </span>python3 -m unittest discover -s termux-bridge/tests -v
+<span class="p">$ </span>gradle testDebugUnitTest assembleDebug</code></pre></div></section>
+</main>
+<footer><div class="wrap">
+<span>Vole by Aarush Gupta</span>
+<a href="https://github.com/aarush-ships/vole">Source on GitHub</a>
+<a href="https://aarush-ships.github.io/">aarush-ships.github.io</a>
+<a href="mailto:hello.aarush.ships@gmail.com">hello.aarush.ships@gmail.com</a>
+</div></footer>
+<script src="./theme.js"></script>
+</body>
+</html>
