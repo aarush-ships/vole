@@ -1,0 +1,62 @@
+{
+  "windows": [
+    {
+      "type": 2,
+      "layer": 8,
+      "isActive": false,
+      "isFocused": false,
+      "packageName": "com.google.android.inputmethod.latin",
+      "bounds": { "left": 0, "top": 1480, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.inputmethodservice.SoftInputWindow",
+        "bounds": { "left": 0, "top": 1480, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.Button",
+            "text": "a",
+            "isClickable": true,
+            "bounds": { "left": 20, "top": 1700, "right": 100, "bottom": 1820 }
+          }
+        ]
+      }
+    },
+    {
+      "type": 1,
+      "layer": 2,
+      "isActive": true,
+      "isFocused": true,
+      "packageName": "com.whatsapp",
+      "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.widget.FrameLayout",
+        "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.TextView",
+            "viewId": "com.whatsapp:id/conversation_contact_name",
+            "text": "Mom",
+            "bounds": { "left": 180, "top": 130, "right": 500, "bottom": 210 }
+          },
+          {
+            "className": "android.widget.EditText",
+            "viewId": "com.whatsapp:id/entry",
+            "text": "",
+            "contentDesc": "Message",
+            "isClickable": true,
+            "isEditable": true,
+            "isFocusable": true,
+            "isFocused": false,
+            "bounds": { "left": 120, "top": 1310, "right": 840, "bottom": 1440 }
+          },
+          {
+            "className": "android.widget.ImageButton",
+            "viewId": "com.whatsapp:id/send",
+            "contentDesc": "Send",
+            "isClickable": false,
+            "bounds": { "left": 880, "top": 1310, "right": 1030, "bottom": 1440 }
+          }
+        ]
+      }
+    }
+  ]
+}

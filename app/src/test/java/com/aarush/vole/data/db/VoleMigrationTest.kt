@@ -51,7 +51,7 @@ class VoleMigrationTest {
             ApplicationProvider.getApplicationContext(),
             VoleDatabase::class.java,
             dbName
-        ).addMigrations(VoleDatabase.MIGRATION_1_2).allowMainThreadQueries().build()
+        ).addMigrations(VoleDatabase.MIGRATION_1_2, VoleDatabase.MIGRATION_2_3).allowMainThreadQueries().build()
         try {
             val sql = db.openHelper.readableDatabase
             fun count(q: String) = sql.query(q).use { it.moveToFirst(); it.getInt(0) }
@@ -59,6 +59,36 @@ class VoleMigrationTest {
             assertEquals(1, count("SELECT COUNT(*) FROM messages WHERE body = 'hello'"))
             assertEquals(1, count("SELECT COUNT(*) FROM memory_fts WHERE memory_fts MATCH 'tea'"))
             assertEquals(1, count("SELECT COUNT(*) FROM sqlite_master WHERE name = 'index_messages_roomId_createdAt'"))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun upgradeFrom2To3PreservesDataAndCreatesPendingContinuations() {
+        val v2DbName = "vole-migration-2-3-test.db"
+        helper.createDatabase(v2DbName, 2).apply {
+            execSQL(
+                "INSERT INTO bots (id, name, handle, roleTag, systemPrompt, provider, modelId, permissionMode, " +
+                    "allowIntents, allowTermux, allowAccessibility, memorySummary, updatedAt) VALUES " +
+                    "('b2', 'Pilot', 'pilot', 'ui', 'Act fast', 'GEMINI_FREE', 'gemini-3.5-flash-lite', 'AUTO_SAFE', 1, 0, 1, '', 0)"
+            )
+            execSQL("INSERT INTO rooms (id, title, isGroup, memberBotIdsCsv, lastPreview, lastMessageAt) VALUES ('r2', 'Pilot', 0, 'b2', '', 0)")
+            close()
+        }
+
+        helper.runMigrationsAndValidate(v2DbName, 3, true, VoleDatabase.MIGRATION_2_3).close()
+
+        val db = Room.databaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            VoleDatabase::class.java,
+            v2DbName
+        ).addMigrations(VoleDatabase.MIGRATION_1_2, VoleDatabase.MIGRATION_2_3).allowMainThreadQueries().build()
+        try {
+            val sql = db.openHelper.readableDatabase
+            fun count(q: String) = sql.query(q).use { it.moveToFirst(); it.getInt(0) }
+            assertEquals(1, count("SELECT COUNT(*) FROM bots WHERE id = 'b2'"))
+            assertEquals(1, count("SELECT COUNT(*) FROM sqlite_master WHERE name = 'pending_continuations'"))
         } finally {
             db.close()
         }

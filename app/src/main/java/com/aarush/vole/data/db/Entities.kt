@@ -113,3 +113,21 @@ data class MemoryFtsEntity(
     val botId: String,
     val fact: String
 )
+
+@Entity(tableName = "pending_continuations")
+data class PendingContinuationEntity(
+    @PrimaryKey val roomId: String,
+    val botId: String,
+    val originalPrompt: String,
+    val excludeMessageId: Long? = null,
+    val remainingStepsJson: String,
+    val accumulatedOutputsJson: String,
+    val passIndex: Int,
+    val needsFollowUp: Boolean,
+    val turboSessionId: String? = null,
+    val hasUntrustedContext: Boolean = false,
+    val lastScreenHash: String? = null,
+    val stallRetries: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

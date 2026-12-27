@@ -36,7 +36,13 @@ class KillSwitchService : Service() {
             0
         }
         ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(isKilled.get()), fgsType)
+        _serviceActiveState.value = true
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        _serviceActiveState.value = false
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -76,12 +82,19 @@ class KillSwitchService : Service() {
         private val _killedState = MutableStateFlow(false)
         val killedState: StateFlow<Boolean> = _killedState.asStateFlow()
 
+        private val _serviceActiveState = MutableStateFlow(false)
+        val serviceActiveState: StateFlow<Boolean> = _serviceActiveState.asStateFlow()
+
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun setKilled(ctx: Context, killed: Boolean, refreshNotification: Boolean = true) {
             isKilled.set(killed)
             _killedState.value = killed
-            if (killed) VoleAccessibilityService.activeInstance?.abortPending()
+            if (killed) {
+                com.aarush.vole.engine.TurboSessionRegistry.revokeAll()
+                com.aarush.vole.engine.AgentExecutionHudState.clear()
+                VoleAccessibilityService.activeInstance?.abortPending()
+            }
             val app = ctx.applicationContext as? VoleApp
             if (app != null) {
                 scope.launch {

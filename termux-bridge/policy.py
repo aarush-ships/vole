@@ -264,6 +264,7 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
 
     if exe == "rg" and any(
         flag in BLOCKED_RG_FLAGS or flag.startswith("--pre=") or flag.startswith("--pre-glob=")
+        or (flag.startswith("-") and not flag.startswith("--") and ("z" in flag[1:] or "L" in flag[1:]))
         for flag in argv[1:]
     ):
         return PolicyDecision(RiskTier.BLOCKED, "rg --pre/--follow/-z is blocked")
@@ -291,7 +292,13 @@ def evaluate_command(raw_cmd: str, workspace_root: Path) -> PolicyDecision:
                     exe == "wget" and arg.startswith("--max-redirect") and arg != "--max-redirect=0"
                 ):
                     return PolicyDecision(RiskTier.BLOCKED, "HTTP redirects (-L/--location) disabled to prevent SSRF bypass")
-                if exe == "curl" and (arg in BLOCKED_CURL_FILE_FLAGS or arg.startswith("--config=") or arg.startswith("--upload-file=")):
+                if exe == "curl" and (
+                    arg in BLOCKED_CURL_FILE_FLAGS
+                    or arg.startswith("-K")
+                    or arg.startswith("-T")
+                    or arg.startswith("--config=")
+                    or arg.startswith("--upload-file=")
+                ):
                     return PolicyDecision(RiskTier.BLOCKED, f"curl file flag '{arg}' is blocked")
                 target = arg.split("=", 1)[1] if arg.startswith("--url=") else arg
                 if not target.startswith("-") and "://" not in target:

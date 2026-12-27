@@ -30,6 +30,15 @@ class VoleApp : Application() {
     val vault: VaultStore by lazy { VaultStore(this) }
     val governor: QuotaGovernor by lazy { QuotaGovernor() }
     val llm: LlmClients by lazy { LlmClients() }
+    val keyValidator: com.aarush.vole.engine.ProviderKeyValidator by lazy {
+        com.aarush.vole.engine.ProviderKeyValidator(
+            llm.http.newBuilder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .writeTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        )
+    }
     val intentTools: AndroidIntentTools by lazy { AndroidIntentTools(this) }
     val termux: TermuxBridgeClient by lazy { TermuxBridgeClient({ vault.termuxPort }, { vault.termuxSecret }) }
     val voice: VoiceTranscriber by lazy { VoiceTranscriber(this, llm.http) }

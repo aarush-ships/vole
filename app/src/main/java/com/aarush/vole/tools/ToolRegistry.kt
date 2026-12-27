@@ -53,12 +53,36 @@ object RiskClassifier {
         "-fprint", "-fprintf", "-fprint0", "-fls", "-L", "-H", "-follow"
     )
 
+    private val bankingOrUpiPackages = setOf(
+        "com.google.android.apps.nbu.paisa.user",
+        "com.phonepe.app",
+        "net.one97.paytm",
+        "in.org.npci.upiapp",
+        "com.dreamplug.androidapp",
+        "com.axis.mobile",
+        "com.csam.icici.bank.imobile",
+        "com.sbi.lotusintouch",
+        "com.snapwork.hdfc",
+        "com.kotak.bank",
+        "com.mobikwik_new",
+        "com.freecharge.android",
+        "com.amazon.mshop.android.shopping"
+    )
+    private val hardIrreversibleKeywords = setOf(
+        "pay", "transfer", "buy", "purchase", "delete", "remove",
+        "uninstall", "format", "reset", "authorize", "upi", "otp", "password", "pin"
+    )
+
     fun classify(
         step: PlannedStep,
         mode: PermissionMode,
         allowIntents: Boolean = true,
         allowTermux: Boolean = true,
-        allowAccessibility: Boolean = true
+        allowAccessibility: Boolean = true,
+        turboSessionActive: Boolean = false,
+        hasUntrustedContext: Boolean = false,
+        userPrompt: String = "",
+        activePackage: String = ""
     ): RiskAssessment {
         when (step.layer.lowercase()) {
             "intent" -> if (!allowIntents) return RiskAssessment(ToolRisk.BLOCKED, "Layer 1 (Intents) is disabled for this bot.")
@@ -70,9 +94,9 @@ object RiskClassifier {
         }
 
         val base = when (step.layer.lowercase()) {
-            "intent" -> classifyIntent(step)
+            "intent" -> classifyIntent(step, hasUntrustedContext, userPrompt)
             "termux" -> classifyTermux(step)
-            "accessibility" -> classifyAccessibility(step)
+            "accessibility" -> classifyAccessibility(step, turboSessionActive, hasUntrustedContext, userPrompt, activePackage)
             else -> RiskAssessment(ToolRisk.BLOCKED, "Unknown layer: ${step.layer}")
         }
 
@@ -89,10 +113,36 @@ object RiskClassifier {
         }
     }
 
-    private fun classifyIntent(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
+    private fun isBankingOrUpiPackage(pkg: String): Boolean {
+        val low = pkg.trim().lowercase()
+        if (low.isEmpty()) return false
+        if (low in bankingOrUpiPackages) return true
+        return Regex("\\b(upi|bank|banking|paytm|phonepe|gpay|bhim|wallet)\\b").containsMatchIn(low.replace('.', ' '))
+    }
+
+    private fun isExplicitlyPreApprovedMessage(step: PlannedStep, hasUntrustedContext: Boolean, userPrompt: String): Boolean {
+        if (hasUntrustedContext || userPrompt.isBlank()) return false
+        val promptLow = userPrompt.lowercase()
+        val phone = step.args["phone"].orEmpty().filter { it.isDigit() }
+        val text = step.args["text"].orEmpty().trim().lowercase()
+        if (text.length < 2) return false
+        val hasRecipient = (phone.length >= 6 && userPrompt.filter { it.isDigit() }.contains(phone.takeLast(6))) ||
+            step.args["recipient"].orEmpty().trim().takeIf { it.length >= 2 }?.let { promptLow.contains(it.lowercase()) } == true
+        return hasRecipient && promptLow.contains(text)
+    }
+
+    private fun classifyIntent(step: PlannedStep, hasUntrustedContext: Boolean, userPrompt: String): RiskAssessment = when (step.tool.lowercase()) {
         "open_app", "open_settings", "workspace_read" -> RiskAssessment(ToolRisk.SAFE, "Non-destructive Android intent.")
+        "lookup_contact" -> RiskAssessment(ToolRisk.CONFIRM, "Reading contacts accesses phone numbers; approval required.", alwaysConfirm = true)
         "clipboard_get" -> RiskAssessment(ToolRisk.CONFIRM, "Reading the clipboard can expose passwords or OTPs; approval required.", alwaysConfirm = true)
-        "prefill_whatsapp", "prefill_sms", "prefill_email", "set_alarm", "set_dnd", "add_calendar", "clipboard_set", "workspace_write" ->
+        "prefill_whatsapp", "prefill_sms" -> {
+            if (isExplicitlyPreApprovedMessage(step, hasUntrustedContext, userPrompt)) {
+                RiskAssessment(ToolRisk.CONFIRM, "Drafts message explicitly named in your request.", alwaysConfirm = false)
+            } else {
+                RiskAssessment(ToolRisk.CONFIRM, "Modifies device state or drafts external message.")
+            }
+        }
+        "prefill_email", "set_alarm", "set_dnd", "add_calendar", "clipboard_set", "workspace_write" ->
             RiskAssessment(ToolRisk.CONFIRM, "Modifies device state or drafts external message.")
         else -> RiskAssessment(ToolRisk.BLOCKED, "Unsupported intent tool: ${step.tool}")
     }
@@ -140,8 +190,27 @@ object RiskClassifier {
         if (rawBin == "find" && args.any { it in blockedFindFlags }) {
             return RiskAssessment(ToolRisk.BLOCKED, "find -exec/-delete/-ok/-L is blocked.")
         }
-        if (rawBin == "rg" && args.any { it == "--pre" || it.startsWith("--pre=") || it == "--pre-glob" || it.startsWith("--pre-glob=") || it == "-L" || it == "--follow" }) {
-            return RiskAssessment(ToolRisk.BLOCKED, "rg --pre/--follow is blocked.")
+        if (rawBin == "rg" && args.any {
+                it == "--pre" || it.startsWith("--pre=") ||
+                    it == "--pre-glob" || it.startsWith("--pre-glob=") ||
+                    it == "-L" || it == "--follow" ||
+                    it == "-z" || it == "--search-zip" ||
+                    hasShortFlag(listOf(it), 'z') || hasShortFlag(listOf(it), 'L')
+            }
+        ) {
+            return RiskAssessment(ToolRisk.BLOCKED, "rg --pre/--follow/-z is blocked.")
+        }
+        if (rawBin == "curl" && args.any {
+                it == "-L" || it == "--location" || it == "--location-trusted" ||
+                    hasShortFlag(listOf(it), 'L') ||
+                    it == "-K" || it.startsWith("-K") || it == "--config" || it.startsWith("--config=") ||
+                    it == "-T" || it.startsWith("-T") || it == "--upload-file" || it.startsWith("--upload-file=")
+            }
+        ) {
+            return RiskAssessment(ToolRisk.BLOCKED, "curl redirect/config/upload flags are blocked by Vole policy.")
+        }
+        if (rawBin == "wget" && args.any { it.startsWith("--max-redirect") && it != "--max-redirect=0" }) {
+            return RiskAssessment(ToolRisk.BLOCKED, "wget redirects are disabled by Vole policy.")
         }
         symlinkOrWriteFlag(rawBin, args)?.let { return RiskAssessment(ToolRisk.BLOCKED, it) }
         if (rawBin in sensitiveReadTermuxBins) {
@@ -175,23 +244,88 @@ object RiskClassifier {
         else -> null
     }
 
-    private fun classifyAccessibility(step: PlannedStep): RiskAssessment = when (step.tool.lowercase()) {
-        "snapshot", "screenshot" -> RiskAssessment(
+    private fun matchSensitiveKeywordWordBoundary(text: String): String? {
+        if (text.isBlank()) return null
+        return sensitiveUiKeywords.firstOrNull { kw ->
+            Regex("\\b(${Regex.escape(kw)})\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        }
+    }
+
+    private fun classifyAccessibility(
+        step: PlannedStep,
+        turboSessionActive: Boolean,
+        hasUntrustedContext: Boolean,
+        userPrompt: String,
+        activePackage: String
+    ): RiskAssessment = when (step.tool.lowercase()) {
+        "snapshot" -> if (turboSessionActive && !isBankingOrUpiPackage(activePackage)) {
+            RiskAssessment(ToolRisk.SAFE, "Turbo session: read-only UI snapshot.")
+        } else {
+            RiskAssessment(
+                ToolRisk.CONFIRM,
+                "Reading the screen sends its contents (possibly OTPs, messages or banking details) to the model provider; approval required.",
+                alwaysConfirm = true
+            )
+        }
+        "screenshot" -> RiskAssessment(
             ToolRisk.CONFIRM,
             "Reading the screen sends its contents (possibly OTPs, messages or banking details) to the model provider; approval required.",
             alwaysConfirm = true
         )
         "wait", "scroll", "back", "home", "recents" ->
             RiskAssessment(ToolRisk.SAFE, "Non-destructive UI navigation/inspection.")
-        "tap", "type" -> {
-            val label = (step.args["label"].orEmpty() + " " + step.args["text"].orEmpty()).lowercase()
-            val hit = sensitiveUiKeywords.firstOrNull { label.contains(it) }
-            if (hit != null) {
-                RiskAssessment(ToolRisk.CONFIRM, "Sensitive UI target matched '$hit' — explicit approval required.", alwaysConfirm = true)
+        "type" -> {
+            if (isBankingOrUpiPackage(activePackage)) {
+                RiskAssessment(ToolRisk.CONFIRM, "UPI/banking app detected ($activePackage) — explicit approval required.", alwaysConfirm = true)
+            } else if (step.args["pressSend"].equals("true", ignoreCase = true)) {
+                val preApproved = !hasUntrustedContext && userPrompt.isNotBlank() && isExplicitSendPreApproved(step, userPrompt)
+                RiskAssessment(
+                    ToolRisk.CONFIRM,
+                    if (preApproved) "Send explicitly pre-approved in prompt." else "Typing with pressSend=true sends a message — explicit approval required.",
+                    alwaysConfirm = !preApproved
+                )
             } else {
-                RiskAssessment(ToolRisk.CONFIRM, "On-screen UI mutation requires approval.")
+                // Never scan free-form message bodies in type{text} against sensitiveUiKeywords.
+                RiskAssessment(ToolRisk.CONFIRM, "On-screen text input requires approval.", alwaysConfirm = false)
+            }
+        }
+        "tap", "click_at" -> {
+            if (isBankingOrUpiPackage(activePackage)) {
+                RiskAssessment(ToolRisk.CONFIRM, "UPI/banking app detected ($activePackage) — explicit approval required.", alwaysConfirm = true)
+            } else {
+                val targetLabel = listOf(
+                    step.args["label"].orEmpty(),
+                    step.args["target"].orEmpty(),
+                    step.args["viewId"].orEmpty()
+                ).joinToString(" ")
+                val hit = matchSensitiveKeywordWordBoundary(targetLabel)
+                if (hit != null) {
+                    val hasHardKeyword = hardIrreversibleKeywords.any { kw ->
+                        Regex("\\b(${Regex.escape(kw)})\\b", RegexOption.IGNORE_CASE).containsMatchIn(targetLabel)
+                    }
+                    val isSendOnly = hit.equals("send", ignoreCase = true) &&
+                        !hasUntrustedContext &&
+                        userPrompt.isNotBlank() &&
+                        !hasHardKeyword &&
+                        isExplicitSendPreApproved(step, userPrompt)
+                    if (isSendOnly) {
+                        RiskAssessment(ToolRisk.CONFIRM, "Send explicitly pre-approved in prompt.", alwaysConfirm = false)
+                    } else {
+                        RiskAssessment(ToolRisk.CONFIRM, "Sensitive UI target matched '$hit' — explicit approval required.", alwaysConfirm = true)
+                    }
+                } else {
+                    RiskAssessment(ToolRisk.CONFIRM, "On-screen UI mutation requires approval.")
+                }
             }
         }
         else -> RiskAssessment(ToolRisk.BLOCKED, "Unsupported accessibility action: ${step.tool}")
+    }
+
+    private fun isExplicitSendPreApproved(step: PlannedStep, userPrompt: String): Boolean {
+        val recipient = step.args["recipient"].orEmpty().trim()
+        val msg = step.args["message"].orEmpty().trim()
+        if (recipient.length < 2 || msg.length < 2) return false
+        val pLow = userPrompt.lowercase()
+        return pLow.contains(recipient.lowercase()) && pLow.contains(msg.lowercase())
     }
 }

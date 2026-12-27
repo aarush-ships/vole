@@ -29,9 +29,10 @@ class VoleConverters {
         ApprovalEntity::class,
         QuotaLedgerEntity::class,
         RoutineEntity::class,
-        MemoryFtsEntity::class
+        MemoryFtsEntity::class,
+        PendingContinuationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(VoleConverters::class)
@@ -51,10 +52,33 @@ abstract class VoleDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 (0.3.0) adds pending_continuations so paused multi-step runs survive approvals. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `pending_continuations` (" +
+                        "`roomId` TEXT NOT NULL, " +
+                        "`botId` TEXT NOT NULL, " +
+                        "`originalPrompt` TEXT NOT NULL, " +
+                        "`excludeMessageId` INTEGER, " +
+                        "`remainingStepsJson` TEXT NOT NULL, " +
+                        "`accumulatedOutputsJson` TEXT NOT NULL, " +
+                        "`passIndex` INTEGER NOT NULL, " +
+                        "`needsFollowUp` INTEGER NOT NULL, " +
+                        "`turboSessionId` TEXT, " +
+                        "`hasUntrustedContext` INTEGER NOT NULL, " +
+                        "`lastScreenHash` TEXT, " +
+                        "`stallRetries` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`roomId`))"
+                )
+            }
+        }
+
         fun get(ctx: Context): VoleDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(ctx.applicationContext, VoleDatabase::class.java, "vole.db")
                 // Keep bots, chats, memory and routines across updates.
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
                 .also { instance = it }
         }

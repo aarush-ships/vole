@@ -93,4 +93,14 @@ interface VoleDao {
 
     @Query("DELETE FROM routines WHERE id = :id")
     suspend fun deleteRoutine(id: String)
+
+    @Query("SELECT * FROM pending_continuations WHERE roomId = :roomId LIMIT 1")
+    suspend fun getPendingContinuation(roomId: String): PendingContinuationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPendingContinuation(entity: PendingContinuationEntity)
+
+    @Query("DELETE FROM pending_continuations WHERE roomId = :roomId")
+    suspend fun deletePendingContinuation(roomId: String)
 }
+

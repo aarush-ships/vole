@@ -33,6 +33,8 @@ fun ControlCenterScreen(
     termuxPinging: Boolean = false,
     termuxStatusDetail: String? = null,
     accessibilityActive: Boolean,
+    dozeWhitelisted: Boolean = false,
+    fgsActive: Boolean = false,
     turboModeEnabled: Boolean = false,
     killSwitchActive: Boolean,
     routines: List<RoutineEntity> = emptyList(),
@@ -43,7 +45,8 @@ fun ControlCenterScreen(
     onDeleteRoutine: (RoutineEntity) -> Unit = {},
     onToggleKillSwitch: () -> Unit,
     onPingTermux: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit = {}
 ) {
     val c = VoleThemeTokens.colors
     val crispShape = RoundedCornerShape(VoleTokens.RadiusControl)
@@ -72,7 +75,7 @@ fun ControlCenterScreen(
             title = { Text("Pre-Approve Global Turbo Mode?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Enables autonomous sequential execution across all non-Read-Only agents. Intents, jailed Termux commands, and Accessibility UI actions (snapshot, tap, type, scroll) run without per-step approval cards (up to 6 observe-act passes).\n\nBackground routines, hard-blocked binaries/paths, and the Emergency Kill Switch remain enforced."
+                    "Grants a time-boxed Turbo session (up to 6 observe-act passes, revocable anytime via STOP or the Kill Switch) across non-Read-Only agents. Read-only UI snapshots, intents, jailed Termux commands, and ordinary UI actions run without per-step cards.\n\nSend, Pay, Delete, Uninstall, UPI/banking apps, screenshots, clipboard/notifications, background routines, and hard-blocked binaries/paths still require approval or stay blocked."
                 )
             },
             confirmButton = {
@@ -113,6 +116,54 @@ fun ControlCenterScreen(
             Text("Three local layers · zero root required", style = MaterialTheme.typography.bodyMedium, color = c.muted)
             Spacer(Modifier.height(20.dp))
 
+            // OxygenOS 16 Health Card: single compact status row with 1-tap deep links.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, c.hairline, crispShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "OxygenOS 16 Health",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.muted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HealthDotLabel("A11y", accessibilityActive)
+                    HealthDotLabel("Doze", dozeWhitelisted)
+                    HealthDotLabel("FGS", fgsActive)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenAccessibilitySettings,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = crispShape,
+                        border = BorderStroke(1.dp, c.hairline),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text("Accessibility", style = MaterialTheme.typography.labelMedium, color = c.ink, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenBatterySettings,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = crispShape,
+                        border = BorderStroke(1.dp, c.hairline),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text("Battery", style = MaterialTheme.typography.labelMedium, color = c.ink, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
             ControlRow(
                 title = "Android Intents",
                 status = "Ready",
@@ -137,7 +188,7 @@ fun ControlCenterScreen(
             ControlRow(
                 title = "Accessibility UI",
                 status = if (accessibilityActive) "Armed" else "Off",
-                detail = "Token-pruned screen snapshot (≤60 nodes) with observe-act loop.",
+                detail = "Multi-window pruned UI tree (≤120 nodes), IME-aware tap, 3-tier text injection, and stall guard.",
                 actionLabel = "Configure",
                 onAction = onOpenAccessibilitySettings
             )
@@ -145,8 +196,8 @@ fun ControlCenterScreen(
 
             ControlRow(
                 title = "Turbo Mode",
-                status = if (turboModeEnabled) "Armed · Pre-Approved" else "Off",
-                detail = "Pre-approve sequential tool chains (Intents, Termux, Accessibility UI) up to 6 passes without per-step cards.",
+                status = if (turboModeEnabled) "Armed · Time-Boxed" else "Off",
+                detail = "Time-boxed session (up to 6 passes): snapshots, intents, jailed Termux, and ordinary UI actions run directly. Send/Pay/Delete/UPI stay gated.",
                 actionLabel = if (turboModeEnabled) "Disable" else "Pre-Approve",
                 onAction = {
                     if (turboModeEnabled) onToggleTurboMode(false) else showTurboDialog = true
@@ -318,7 +369,7 @@ fun ControlCenterScreen(
                     shape = crispShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (killSwitchActive) c.ink else c.danger,
-                        contentColor = if (killSwitchActive) c.paper else Color.White
+                        contentColor = c.paper // #11100F on #F25C54 (>=5.5:1) in dark, #FAF8F5 on #B3261E (>=6.3:1) in light
                     )
                 ) {
                     Text(
@@ -334,6 +385,27 @@ fun ControlCenterScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun HealthDotLabel(label: String, ok: Boolean) {
+    val c = VoleThemeTokens.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(if (ok) c.accentAccessible else c.hairline, shape = RoundedCornerShape(4.dp))
+        )
+        Text(
+            text = "$label: ${if (ok) "OK" else "Off"}",
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = FontFamily.Monospace,
+            color = if (ok) c.ink else c.muted
+        )
     }
 }
 

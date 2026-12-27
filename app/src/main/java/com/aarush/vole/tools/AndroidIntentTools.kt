@@ -15,7 +15,12 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import java.io.File
 
-data class ToolExecResult(val ok: Boolean, val output: String)
+data class ToolExecResult(
+    val ok: Boolean,
+    val output: String,
+    val imageBase64: String? = null,
+    val imageMimeType: String? = null
+)
 
 /**
  * Layer 1 phone control: native Android Intents and app-scoped workspace files.
@@ -44,6 +49,7 @@ class AndroidIntentTools(private val ctx: Context) {
         "workspace_read" -> readScopedFile(args["name"].orEmpty())
         "set_dnd" -> setDoNotDisturb(args["mode"].orEmpty())
         "open_settings" -> openSettingsPanel(args["panel"].orEmpty())
+        "lookup_contact" -> lookupContact(args["query"].orEmpty())
         else -> ToolExecResult(false, "Unknown intent tool: $tool")
     }
 
@@ -183,5 +189,48 @@ class AndroidIntentTools(private val ctx: Context) {
         val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(intent)
         return ToolExecResult(true, "Opened ${panel.ifBlank { "system" }} settings")
+    }
+
+    private fun lookupContact(query: String): ToolExecResult {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return ToolExecResult(false, "Missing contact query")
+        val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+            ctx,
+            android.Manifest.permission.READ_CONTACTS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            return ToolExecResult(false, "READ_CONTACTS permission not granted yet. Approve contacts permission and retry.")
+        }
+        val projection = arrayOf(
+            android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val selection = "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+        val matches = linkedMapOf<String, String>()
+        val country = java.util.Locale.getDefault().country.ifBlank { "IN" }
+        ctx.contentResolver.query(
+            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            selection,
+            arrayOf("%$cleanQuery%"),
+            "${android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        )?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIdx = cursor.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext() && matches.size < 8) {
+                val display = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty().trim() else ""
+                val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty().trim() else ""
+                if (display.isNotEmpty() && rawNum.isNotEmpty()) {
+                    val e164 = android.telephony.PhoneNumberUtils.formatNumberToE164(rawNum, country)
+                        ?: rawNum.filter { it.isDigit() || it == '+' }
+                    if (e164.isNotEmpty()) matches["$display|$e164"] = "$display ($e164)"
+                }
+            }
+        }
+        return if (matches.isEmpty()) {
+            ToolExecResult(false, "No contact found matching '$cleanQuery'")
+        } else {
+            ToolExecResult(true, matches.values.joinToString("\n"))
+        }
     }
 }

@@ -1,0 +1,62 @@
+{
+  "windows": [
+    {
+      "type": 2,
+      "layer": 8,
+      "isActive": false,
+      "isFocused": false,
+      "packageName": "com.google.android.inputmethod.latin",
+      "bounds": { "left": 0, "top": 1520, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.inputmethodservice.SoftInputWindow",
+        "bounds": { "left": 0, "top": 1520, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.Button",
+            "text": "q",
+            "isClickable": true,
+            "bounds": { "left": 10, "top": 1600, "right": 100, "bottom": 1720 }
+          },
+          {
+            "className": "android.widget.Button",
+            "text": "Send",
+            "isClickable": true,
+            "bounds": { "left": 900, "top": 2100, "right": 1060, "bottom": 2250 }
+          }
+        ]
+      }
+    },
+    {
+      "type": 1,
+      "layer": 2,
+      "isActive": true,
+      "isFocused": true,
+      "packageName": "com.whatsapp",
+      "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.widget.FrameLayout",
+        "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.EditText",
+            "viewId": "com.whatsapp:id/search_input",
+            "text": "",
+            "contentDesc": "Search…",
+            "isClickable": true,
+            "isEditable": true,
+            "isFocusable": true,
+            "isFocused": false,
+            "bounds": { "left": 140, "top": 130, "right": 940, "bottom": 230 }
+          },
+          {
+            "className": "android.widget.TextView",
+            "viewId": "com.whatsapp:id/bottom_promo",
+            "text": "Archived",
+            "isClickable": true,
+            "bounds": { "left": 40, "top": 1700, "right": 400, "bottom": 1820 }
+          }
+        ]
+      }
+    }
+  ]
+}

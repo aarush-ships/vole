@@ -46,7 +46,10 @@ class LlmClients(
         apiKey: String,
         systemInstruction: String,
         userPayload: String,
-        accountId: String = ""
+        accountId: String = "",
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        useNativeTools: Boolean = false
     ): LlmCallResult = withContext(Dispatchers.IO) {
         val resolvedModel = normalizeModelId(provider, modelId)
         val cleanKey = sanitizeHeaderSecret(apiKey)
@@ -55,7 +58,9 @@ class LlmClients(
         }
         val safeKey = cleanKey.orEmpty()
         when (provider) {
-            ProviderKind.GEMINI_FREE -> callGemini(resolvedModel, safeKey, systemInstruction, userPayload)
+            ProviderKind.GEMINI_FREE -> callGemini(
+                resolvedModel, safeKey, systemInstruction, userPayload, imageBase64, imageMimeType, useNativeTools
+            )
             ProviderKind.OPENROUTER_FREE -> callOpenAiCompatible(
                 endpoint = "https://openrouter.ai/api/v1/chat/completions",
                 providerLabel = "OpenRouter",
@@ -66,7 +71,10 @@ class LlmClients(
                 extraHeaders = mapOf(
                     "HTTP-Referer" to "https://github.com/aarush-ships/vole",
                     "X-Title" to "Vole Android Agent"
-                )
+                ),
+                imageBase64 = imageBase64,
+                imageMimeType = imageMimeType,
+                useNativeTools = useNativeTools
             )
             ProviderKind.GROQ_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.groq.com/openai/v1/chat/completions",
@@ -74,7 +82,10 @@ class LlmClients(
                 modelId = resolvedModel,
                 apiKey = safeKey,
                 systemInstruction = systemInstruction,
-                userPayload = userPayload
+                userPayload = userPayload,
+                imageBase64 = imageBase64,
+                imageMimeType = imageMimeType,
+                useNativeTools = useNativeTools
             )
             ProviderKind.MISTRAL_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.mistral.ai/v1/chat/completions",
@@ -82,7 +93,10 @@ class LlmClients(
                 modelId = resolvedModel,
                 apiKey = safeKey,
                 systemInstruction = systemInstruction,
-                userPayload = userPayload
+                userPayload = userPayload,
+                imageBase64 = imageBase64,
+                imageMimeType = imageMimeType,
+                useNativeTools = useNativeTools
             )
             ProviderKind.CHUTES_FREE -> callOpenAiCompatible(
                 endpoint = "https://llm.chutes.ai/v1/chat/completions",
@@ -90,7 +104,10 @@ class LlmClients(
                 modelId = resolvedModel,
                 apiKey = safeKey,
                 systemInstruction = systemInstruction,
-                userPayload = userPayload
+                userPayload = userPayload,
+                imageBase64 = imageBase64,
+                imageMimeType = imageMimeType,
+                useNativeTools = useNativeTools
             )
             ProviderKind.COHERE_FREE -> callOpenAiCompatible(
                 endpoint = "https://api.cohere.com/compatibility/v1/chat/completions",
@@ -98,7 +115,10 @@ class LlmClients(
                 modelId = resolvedModel,
                 apiKey = safeKey,
                 systemInstruction = systemInstruction,
-                userPayload = userPayload
+                userPayload = userPayload,
+                imageBase64 = imageBase64,
+                imageMimeType = imageMimeType,
+                useNativeTools = useNativeTools
             )
             ProviderKind.CLOUDFLARE_FREE -> {
                 val safeAcct = accountId.replace(Regex("[^A-Za-z0-9_-]"), "")
@@ -111,7 +131,10 @@ class LlmClients(
                         modelId = resolvedModel,
                         apiKey = safeKey,
                         systemInstruction = systemInstruction,
-                        userPayload = userPayload
+                        userPayload = userPayload,
+                        imageBase64 = imageBase64,
+                        imageMimeType = imageMimeType,
+                        useNativeTools = useNativeTools
                     )
                 }
             }
@@ -119,56 +142,122 @@ class LlmClients(
         }
     }
 
+    private fun buildPlanParametersSchema(): JsonObject = buildJsonObject {
+        put("type", JsonPrimitive("object"))
+        put("properties", buildJsonObject {
+            put("reply", buildJsonObject { put("type", JsonPrimitive("string")) })
+            put("steps", buildJsonObject {
+                put("type", JsonPrimitive("array"))
+                put("items", buildJsonObject {
+                    put("type", JsonPrimitive("object"))
+                    put("properties", buildJsonObject {
+                        put("layer", buildJsonObject { put("type", JsonPrimitive("string")) })
+                        put("tool", buildJsonObject { put("type", JsonPrimitive("string")) })
+                        put("args", buildJsonObject { put("type", JsonPrimitive("object")) })
+                        put("onError", buildJsonObject { put("type", JsonPrimitive("string")) })
+                    })
+                    put("required", buildJsonArray {
+                        add(JsonPrimitive("layer"))
+                        add(JsonPrimitive("tool"))
+                    })
+                })
+            })
+            put("needsFollowUp", buildJsonObject { put("type", JsonPrimitive("boolean")) })
+        })
+        put("required", buildJsonArray {
+            add(JsonPrimitive("reply"))
+            add(JsonPrimitive("steps"))
+        })
+    }
+
     private fun callGemini(
         modelId: String,
         apiKey: String,
         systemInstruction: String,
-        userPayload: String
+        userPayload: String,
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        useNativeTools: Boolean = false
     ): LlmCallResult {
         if (apiKey.isBlank()) return LlmCallResult(false, httpCode = 401, error = "Missing Gemini API key")
         val safeModel = modelId.replace(Regex("[^A-Za-z0-9._-]"), "")
         if (safeModel.isBlank()) return LlmCallResult(false, httpCode = 400, error = "Invalid Gemini model ID")
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent"
 
-        val bodyObj = buildJsonObject {
-            put("systemInstruction", buildJsonObject {
-                put("parts", buildJsonArray {
-                    add(buildJsonObject { put("text", JsonPrimitive(systemInstruction)) })
-                })
-            })
-            put("contents", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", JsonPrimitive("user"))
+        fun executeOnce(withTools: Boolean): LlmCallResult {
+            val bodyObj = buildJsonObject {
+                put("systemInstruction", buildJsonObject {
                     put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", JsonPrimitive(userPayload)) })
+                        add(buildJsonObject { put("text", JsonPrimitive(systemInstruction)) })
                     })
                 })
-            })
-            put("generationConfig", buildJsonObject {
-                put("temperature", JsonPrimitive(0.2))
-                put("responseMimeType", JsonPrimitive("application/json"))
-                put("maxOutputTokens", JsonPrimitive(2048))
-                // Gemini 3.5 Flash-Lite defaults to MINIMAL thinking; deprecated thinkingBudget causes 400.
-            })
+                put("contents", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", JsonPrimitive("user"))
+                        put("parts", buildJsonArray {
+                            add(buildJsonObject { put("text", JsonPrimitive(userPayload)) })
+                            if (!imageBase64.isNullOrBlank() && !imageMimeType.isNullOrBlank()) {
+                                add(buildJsonObject {
+                                    put("inlineData", buildJsonObject {
+                                        put("mimeType", JsonPrimitive(imageMimeType))
+                                        put("data", JsonPrimitive(imageBase64))
+                                    })
+                                })
+                            }
+                        })
+                    })
+                })
+                if (withTools) {
+                    put("tools", buildJsonArray {
+                        add(buildJsonObject {
+                            put("functionDeclarations", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("name", JsonPrimitive("emit_plan"))
+                                    put("description", JsonPrimitive("Emit a Vole execution plan with at most one mutating UI step."))
+                                    put("parameters", buildPlanParametersSchema())
+                                })
+                            })
+                        })
+                    })
+                }
+                put("generationConfig", buildJsonObject {
+                    put("temperature", JsonPrimitive(0.2))
+                    if (!withTools) put("responseMimeType", JsonPrimitive("application/json"))
+                    put("maxOutputTokens", JsonPrimitive(2048))
+                })
+            }
+
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", apiKey)
+                .post(bodyObj.toString().toRequestBody(mediaJson))
+                .build()
+
+            return executeAndExtract(req) { root ->
+                val candidate = (root["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject
+                val content = candidate?.get("content") as? JsonObject
+                val parts = content?.get("parts") as? JsonArray
+                val fnCall = parts?.firstNotNullOfOrNull { part ->
+                    (part as? JsonObject)?.get("functionCall") as? JsonObject
+                }
+                if (fnCall != null) {
+                    val argsObj = fnCall["args"] as? JsonObject
+                    if (argsObj != null) return@executeAndExtract argsObj.toString()
+                }
+                parts?.mapNotNull { part ->
+                    val obj = part as? JsonObject ?: return@mapNotNull null
+                    val isThought = (obj["thought"] as? JsonPrimitive)?.booleanOrNull == true
+                    if (isThought) null
+                    else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                }?.joinToString("").orEmpty()
+            }
         }
 
-        val req = Request.Builder()
-            .url(url)
-            .header("x-goog-api-key", apiKey)
-            .post(bodyObj.toString().toRequestBody(mediaJson))
-            .build()
-
-        return executeAndExtract(req) { root ->
-            val candidate = (root["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject
-            val content = candidate?.get("content") as? JsonObject
-            val parts = content?.get("parts") as? JsonArray
-            parts?.mapNotNull { part ->
-                val obj = part as? JsonObject ?: return@mapNotNull null
-                val isThought = (obj["thought"] as? JsonPrimitive)?.booleanOrNull == true
-                if (isThought) null
-                else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
-            }?.joinToString("").orEmpty()
+        val first = executeOnce(withTools = useNativeTools)
+        if (!first.ok && useNativeTools && (first.httpCode == 400 || first.httpCode == 404)) {
+            return executeOnce(withTools = false)
         }
+        return first
     }
 
     private fun callOpenAiCompatible(
@@ -178,45 +267,126 @@ class LlmClients(
         apiKey: String,
         systemInstruction: String,
         userPayload: String,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        useNativeTools: Boolean = false
     ): LlmCallResult {
         if (apiKey.isBlank()) return LlmCallResult(false, httpCode = 401, error = "Missing $providerLabel API key")
-        val bodyObj = buildJsonObject {
-            put("model", JsonPrimitive(modelId))
-            put("temperature", JsonPrimitive(0.2))
-            put("max_tokens", JsonPrimitive(2048))
-            put("messages", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", JsonPrimitive("system"))
-                    put("content", JsonPrimitive(systemInstruction))
-                })
-                add(buildJsonObject {
-                    put("role", JsonPrimitive("user"))
-                    put("content", JsonPrimitive(userPayload))
-                })
-            })
-        }
 
-        val builder = Request.Builder()
-            .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
-            .post(bodyObj.toString().toRequestBody(mediaJson))
-        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        fun executeOnce(withResponseFormat: Boolean, withTools: Boolean): LlmCallResult {
+            val bodyObj = buildJsonObject {
+                put("model", JsonPrimitive(modelId))
+                put("temperature", JsonPrimitive(0.2))
+                put("max_tokens", JsonPrimitive(2048))
+                if (withResponseFormat && !withTools) {
+                    put("response_format", buildJsonObject {
+                        put("type", JsonPrimitive("json_object"))
+                    })
+                }
+                if (withTools) {
+                    put("tools", buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", JsonPrimitive("function"))
+                            put("function", buildJsonObject {
+                                put("name", JsonPrimitive("emit_plan"))
+                                put("description", JsonPrimitive("Emit a Vole execution plan with at most one mutating UI step."))
+                                put("parameters", buildPlanParametersSchema())
+                            })
+                        })
+                    })
+                }
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", JsonPrimitive("system"))
+                        put("content", JsonPrimitive(systemInstruction))
+                    })
+                    add(buildJsonObject {
+                        put("role", JsonPrimitive("user"))
+                        if (!imageBase64.isNullOrBlank() && !imageMimeType.isNullOrBlank()) {
+                            put("content", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", JsonPrimitive("text"))
+                                    put("text", JsonPrimitive(userPayload))
+                                })
+                                add(buildJsonObject {
+                                    put("type", JsonPrimitive("image_url"))
+                                    put("image_url", buildJsonObject {
+                                        put("url", JsonPrimitive("data:$imageMimeType;base64,$imageBase64"))
+                                    })
+                                })
+                            })
+                        } else {
+                            put("content", JsonPrimitive(userPayload))
+                        }
+                    })
+                })
+            }
 
-        return executeAndExtract(builder.build()) { root ->
-            val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
-            val msg = choice?.get("message") as? JsonObject
-            when (val content = msg?.get("content")) {
-                is JsonNull, null -> ""
-                is JsonPrimitive -> content.contentOrNull.orEmpty()
-                is JsonArray -> content.mapNotNull { part ->
-                    val obj = part as? JsonObject ?: return@mapNotNull null
-                    if ((obj["type"] as? JsonPrimitive)?.contentOrNull == "thinking") null
-                    else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
-                }.joinToString("")
-                else -> ""
+            val builder = Request.Builder()
+                .url(endpoint)
+                .header("Authorization", "Bearer $apiKey")
+                .post(bodyObj.toString().toRequestBody(mediaJson))
+            extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+
+            return executeAndExtract(builder.build()) { root ->
+                val choice = (root["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
+                val msg = choice?.get("message") as? JsonObject
+                val toolCalls = msg?.get("tool_calls") as? JsonArray
+                if (toolCalls != null && toolCalls.isNotEmpty()) {
+                    return@executeAndExtract normalizeOpenAiToolCallsToPlanJson(toolCalls)
+                }
+                when (val content = msg?.get("content")) {
+                    is JsonNull, null -> ""
+                    is JsonPrimitive -> content.contentOrNull.orEmpty()
+                    is JsonArray -> content.mapNotNull { part ->
+                        val obj = part as? JsonObject ?: return@mapNotNull null
+                        if ((obj["type"] as? JsonPrimitive)?.contentOrNull == "thinking") null
+                        else (obj["text"] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                    }.joinToString("")
+                    else -> ""
+                }
             }
         }
+
+        val first = executeOnce(withResponseFormat = !useNativeTools, withTools = useNativeTools)
+        if (!first.ok && useNativeTools && (first.httpCode == 400 || first.httpCode == 404)) {
+            val second = executeOnce(withResponseFormat = true, withTools = false)
+            if (!second.ok && second.httpCode == 400) {
+                return executeOnce(withResponseFormat = false, withTools = false)
+            }
+            return second
+        }
+        if (!first.ok && !useNativeTools && first.httpCode == 400) {
+            return executeOnce(withResponseFormat = false, withTools = false)
+        }
+        return first
+    }
+
+    private fun normalizeOpenAiToolCallsToPlanJson(toolCalls: JsonArray): String {
+        val stepsArray = buildJsonArray {
+            for (elem in toolCalls) {
+                val fn = (elem as? JsonObject)?.get("function") as? JsonObject ?: continue
+                val name = (fn["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val argsRaw = (fn["arguments"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (name == "emit_plan" && argsRaw.isNotBlank()) {
+                    return argsRaw
+                }
+                val layer = name.substringBefore('_', "accessibility")
+                val tool = name.substringAfter('_', name)
+                val argsObj = runCatching { json.parseToJsonElement(argsRaw) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
+                add(buildJsonObject {
+                    put("layer", JsonPrimitive(layer))
+                    put("tool", JsonPrimitive(tool))
+                    put("args", argsObj)
+                })
+            }
+        }
+        return buildJsonObject {
+            put("reply", JsonPrimitive("Executing planned tool step."))
+            put("steps", stepsArray)
+            put("needsFollowUp", JsonPrimitive(true))
+        }.toString()
     }
 
     private fun executeAndExtract(req: Request, extractor: (JsonObject) -> String): LlmCallResult {
@@ -238,12 +408,9 @@ class LlmClients(
         }
     }
 
-    private fun sanitizeHeaderSecret(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return ""
-        val valid = trimmed.all { ch -> ch in '\u0021'..'\u007e' || ch == ' ' }
-        return if (valid) trimmed else null
-    }
+    private fun sanitizeHeaderSecret(raw: String): String? = companionSanitize(raw)
+
+    private fun companionSanitize(raw: String): String? = LlmClients.sanitizeHeaderSecret(raw)
 
     private fun parseRetryAfterSeconds(header: String?): Long? {
         val clean = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -277,6 +444,13 @@ class LlmClients(
         private val RETIRED_CHUTES_MODELS = setOf(
             "deepseek-ai/DeepSeek-R1"
         )
+
+        fun sanitizeHeaderSecret(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            val valid = trimmed.all { ch -> ch in '\u0021'..'\u007e' || ch == ' ' }
+            return if (valid) trimmed else null
+        }
 
         fun normalizeModelId(provider: ProviderKind, rawModel: String): String {
             val trimmed = rawModel.trim().removePrefix("models/")

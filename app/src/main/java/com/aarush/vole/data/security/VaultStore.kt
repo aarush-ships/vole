@@ -144,33 +144,77 @@ class VaultStore(ctx: Context) {
 
     fun hasAnyApiKey(): Boolean = availableCloudProviders().isNotEmpty()
 
-    /** Smartly classifies KEY=VALUE lines or raw keys by name & token signature, then saves into Vault. */
-    fun smartImportEnv(raw: String): SmartImportResult {
-        val (classified, unknownCount) = classifyAndSortEnv(raw)
+    fun currentSlotValues(): Map<String, String> = mapOf(
+        SLOT_GEMINI to geminiApiKey,
+        SLOT_OPENROUTER to openRouterApiKey,
+        SLOT_GROQ to groqApiKey,
+        SLOT_MISTRAL to mistralApiKey,
+        SLOT_CHUTES to chutesApiKey,
+        SLOT_COHERE to cohereApiKey,
+        SLOT_CF_TOKEN to cloudflareApiToken,
+        SLOT_CF_ACCOUNT to cloudflareAccountId,
+        SLOT_TERMUX to termuxSecret,
+        SLOT_TERMUX_PORT to termuxPort.toString()
+    )
+
+    fun applyParsedSlots(items: List<ParsedKeySlot>): List<String> {
         val labels = mutableListOf<String>()
-        classified.forEach { (slot, value) ->
-            when (slot) {
-                SLOT_GEMINI -> { geminiApiKey = value; labels += "Gemini" }
-                SLOT_OPENROUTER -> { openRouterApiKey = value; labels += "OpenRouter" }
-                SLOT_GROQ -> { groqApiKey = value; labels += "Groq" }
-                SLOT_MISTRAL -> { mistralApiKey = value; labels += "Mistral" }
-                SLOT_CHUTES -> { chutesApiKey = value; labels += "Chutes" }
-                SLOT_COHERE -> { cohereApiKey = value; labels += "Cohere" }
-                SLOT_CF_TOKEN -> { cloudflareApiToken = value; labels += "Cloudflare Token" }
-                SLOT_CF_ACCOUNT -> { cloudflareAccountId = value; labels += "Cloudflare Account" }
-                SLOT_TERMUX -> { termuxSecret = value; labels += "Termux HMAC" }
+        items.forEach { item ->
+            when (item.slot) {
+                SLOT_GEMINI -> { geminiApiKey = item.value; labels += item.label }
+                SLOT_OPENROUTER -> { openRouterApiKey = item.value; labels += item.label }
+                SLOT_GROQ -> { groqApiKey = item.value; labels += item.label }
+                SLOT_MISTRAL -> { mistralApiKey = item.value; labels += item.label }
+                SLOT_CHUTES -> { chutesApiKey = item.value; labels += item.label }
+                SLOT_COHERE -> { cohereApiKey = item.value; labels += item.label }
+                SLOT_CF_TOKEN -> { cloudflareApiToken = item.value; labels += item.label }
+                SLOT_CF_ACCOUNT -> { cloudflareAccountId = item.value; labels += item.label }
+                SLOT_TERMUX -> { termuxSecret = item.value; labels += item.label }
                 SLOT_TERMUX_PORT -> {
-                    value.toIntOrNull()?.takeIf { it in 1024..65535 }?.let {
+                    item.value.toIntOrNull()?.takeIf { it in 1024..65535 }?.let {
                         termuxPort = it
-                        labels += "Termux Port"
+                        labels += item.label
                     }
                 }
             }
         }
-        return SmartImportResult(sortedLabels = labels, unrecognizedLines = unknownCount)
+        return labels
+    }
+
+    /** Smartly classifies KEY=VALUE lines or raw keys by name & token signature, then saves into Vault. */
+    fun smartImportEnv(raw: String): SmartImportResult {
+        val batch = EnvImportParser.parse(raw, currentSlotValues())
+        val labels = applyParsedSlots(batch.items)
+        return SmartImportResult(sortedLabels = labels, unrecognizedLines = batch.unrecognizedCount)
     }
 
     fun importEnvText(raw: String): Int = smartImportEnv(raw).sortedLabels.size
+
+    fun saveVerificationMeta(provider: ProviderKind, status: String, latencyMs: Long?, verifiedAtMs: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putString("verify_status_${provider.name}", status)
+            .putLong("verify_ts_${provider.name}", verifiedAtMs)
+            .putLong("verify_ms_${provider.name}", latencyMs ?: -1L)
+            .apply()
+    }
+
+    fun getVerificationMeta(provider: ProviderKind): KeyVerifyMeta? {
+        val status = prefs.getString("verify_status_${provider.name}", null) ?: return null
+        val ts = prefs.getLong("verify_ts_${provider.name}", 0L)
+        val ms = prefs.getLong("verify_ms_${provider.name}", -1L).takeIf { it >= 0L }
+        return KeyVerifyMeta(status = status, lastVerifiedAtMs = ts, latencyMs = ms)
+    }
+
+    fun providerBadgeStates(): Map<ProviderKind, com.aarush.vole.ui.components.ProviderBadgeState> =
+        ProviderKind.entries.associateWith { provider ->
+            val hasKey = hasKeyFor(provider)
+            val meta = getVerificationMeta(provider)
+            com.aarush.vole.ui.components.ProviderBadgeState(
+                hasKey = hasKey,
+                verifiedLatencyMs = if (meta?.status == "OK") meta.latencyMs else null,
+                statusCode = if (meta != null && meta.status != "OK") meta.status else null
+            )
+        }
 
     companion object {
         private const val PREFS_NAME = "vole_vault_v1"
@@ -187,70 +231,11 @@ class VaultStore(ctx: Context) {
         const val SLOT_TERMUX_PORT = "TERMUX_PORT"
         const val DEFAULT_TERMUX_PORT = 8765
 
-        private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
-        private val HEX_32 = Regex("^[0-9a-fA-F]{32}$")
-
         fun classifyAndSortEnv(raw: String): Pair<Map<String, String>, Int> {
-            val out = linkedMapOf<String, String>()
-            var unknown = 0
-            raw.removePrefix("\uFEFF").lineSequence().forEach { rawLine ->
-                var clean = rawLine.trim().removePrefix("\uFEFF")
-                if (clean.isEmpty() || clean.startsWith("#")) return@forEach
-                if (clean.startsWith("export ")) clean = clean.removePrefix("export ").trim()
-
-                val hasEq = "=" in clean
-                val k = if (hasEq) clean.substringBefore("=").trim().uppercase() else ""
-                val rawVal = if (hasEq) clean.substringAfter("=").trim() else clean
-                val unquoted = if ((rawVal.startsWith("\"") && rawVal.endsWith("\"") && rawVal.length >= 2) ||
-                    (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
-                ) {
-                    rawVal.substring(1, rawVal.length - 1).trim()
-                } else {
-                    rawVal.substringBefore(" #").substringBefore("\t#").trim().trim('"', '\'').trim()
-                }
-                if (unquoted.isEmpty()) return@forEach
-
-                val slot = classifyEntry(k, unquoted)
-                if (slot != null) {
-                    out[slot] = unquoted
-                } else {
-                    unknown++
-                }
-            }
-            return out to unknown
-        }
-
-        private fun classifyEntry(keyName: String, value: String): String? {
-            when (keyName) {
-                "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_AI_KEY" -> return SLOT_GEMINI
-                "OPENROUTER_API_KEY", "OPENROUTER_KEY" -> return SLOT_OPENROUTER
-                "GROQ_API_KEY", "GROQ_KEY" -> return SLOT_GROQ
-                "MISTRAL_API_KEY", "MISTRAL_KEY" -> return SLOT_MISTRAL
-                "CHUTES_API_KEY", "CHUTES_KEY" -> return SLOT_CHUTES
-                "COHERE_API_KEY", "COHERE_KEY" -> return SLOT_COHERE
-                "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARE_KEY" -> return SLOT_CF_TOKEN
-                "CLOUDFLARE_ACCOUNT_ID", "CF_ACCOUNT_ID" -> return SLOT_CF_ACCOUNT
-                "TERMUX_BRIDGE_TOKEN", "TERMUX_HMAC_SECRET", "TERMUX_SECRET", "VOLE_SECRET" -> return SLOT_TERMUX
-                "TERMUX_PORT", "VOLE_PORT" -> {
-                    val port = value.toIntOrNull()
-                    if (port != null && port in 1024..65535) return SLOT_TERMUX_PORT
-                }
-            }
-
-            if (value.startsWith("AIza") || value.startsWith("AQ.A")) return SLOT_GEMINI
-            if (value.startsWith("sk-or-v1-") || value.startsWith("sk-or-")) return SLOT_OPENROUTER
-            if (value.startsWith("gsk_")) return SLOT_GROQ
-            if (value.startsWith("mstrl_")) return SLOT_MISTRAL
-            if (value.startsWith("cpk_")) return SLOT_CHUTES
-            if (HEX_64.matches(value)) return SLOT_TERMUX
-            if (HEX_32.matches(value)) return SLOT_CF_ACCOUNT
-
-            if (keyName.contains("COHERE") && value.length >= 20) return SLOT_COHERE
-            if ((keyName.contains("CLOUDFLARE") || keyName.startsWith("CF_")) && value.length >= 20) {
-                return if (keyName.contains("ACCOUNT")) SLOT_CF_ACCOUNT else SLOT_CF_TOKEN
-            }
-            if (keyName.contains("TERMUX") && value.length >= 16) return SLOT_TERMUX
-            return null
+            val batch = EnvImportParser.parse(raw)
+            val map = linkedMapOf<String, String>()
+            batch.items.forEach { map[it.slot] = it.value }
+            return map to batch.unrecognizedCount
         }
 
         private const val KEY_GEMINI = "gemini_api_key"
@@ -268,3 +253,9 @@ class VaultStore(ctx: Context) {
         private const val KEY_SEEDED_DEFAULTS = "has_seeded_defaults_v1"
     }
 }
+
+data class KeyVerifyMeta(
+    val status: String,
+    val lastVerifiedAtMs: Long,
+    val latencyMs: Long? = null
+)

@@ -3,55 +3,80 @@
 </p>
 
 <p align="center">
-  <strong>Standalone, local-first MausBot / Grok Bot alternative built natively for Android + Termux.</strong><br/>
-  3-layer phone control · One-Heavy-Request free-tier optimizer for Gemini &amp; OpenRouter · Hardened HMAC Termux bridge
+  <strong>Standalone, local-first multi-agent AI assistant built natively for Android + Termux (v0.3.1).</strong><br/>
+  3-layer phone control · One-Heavy-Request optimizer · Multi-window UI automation · Zero-token Key Vault
+</p>
+
+<p align="center">
+  <a href="https://github.com/aarush-ships/vole/releases/latest"><strong>Download Latest APK</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://aarush-ships.github.io/vole/"><strong>Live Site &amp; Preview</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start">Quick Start</a>
+  &nbsp;·&nbsp;
+  <a href="LICENSE">Apache-2.0</a>
 </p>
 
 ## Why Vole?
 
-Desktop agent apps like OpenMausBot treat your phone as a remote control for a laptop. **Vole** (`com.aarush.vole`) runs the entire multi-agent roster natively on your Android phone using Kotlin, Jetpack Compose, Room FTS4, and a zero-dependency Python 3.11 Termux bridge.
+Desktop agent apps treat your phone as a remote control for a laptop. **Vole** (`com.aarush.vole`) runs the entire multi-agent roster natively on your Android phone using Kotlin, Jetpack Compose, Room v3 (`@Fts4` memory + persistent `pending_continuations`), and a zero-dependency Python 3.11 Termux bridge.
 
-### Key Capabilities
+### Highlights (v0.3.0 / v0.3.1)
 
-- **One-Heavy-Request Engine (Gemini & OpenRouter Free-Tier Optimized):** Instead of burning 8–12 tiny LLM round-trips per task against OpenRouter's **50 req/day** free ceiling, Vole instructs the model to emit a single structured JSON execution bundle (`steps: [...]`, max 10 steps) executed locally in one pass via Android Intents or Termux `/v1/batch`. Includes live RPD/RPM tracking, soft-cap warnings at 45/50, automatic overflow from OpenRouter to Gemini Free Tier, `Retry-After` backoff, separated `systemInstruction` for Gemini context caching, and local Room `@Fts4` memory retrieval.
-- **3-Layer Phone Control (No Root Required):**
-  1. **Layer 1 — Android Intents:** App launcher, WhatsApp/SMS/Email pre-fill, Alarms, Calendar events, Share Sheet ingestion, app-scoped workspace files, and `EXTRA_IS_SENSITIVE` clipboard masking.
-  2. **Layer 2 — Hardened Termux Bridge (`127.0.0.1`):** Zero-dependency Python 3.11 daemon with HMAC-SHA256 + timestamp + 128-bit nonce replay protection, workspace path/symlink jail, SSRF blocker, `/v1/batch` runner, and `Termux:API` support.
-  3. **Layer 3 — Accessibility Service ("Phone Use"):** Token-pruned UI hierarchy snapshots (capped at 60 interactive nodes), tap, type, scroll, and back/home navigation with mandatory Allow/Deny cards on sensitive UI labels (`Pay`, `Send`, `UPI`, `OTP`, `Confirm`, `Delete`) and a persistent **Kill Switch** notification.
-- **Approval model:** Every action is SAFE (runs), CONFIRM (shows an Allow/Deny card) or BLOCKED. Reading the screen, the clipboard or notifications always needs approval, because that text can hold OTPs, messages or banking details and would otherwise go to the model provider. **Turbo mode** pre-approves ordinary CONFIRM steps, but only on the first pass, which is planned from your own request. It never pre-approves sensitive reads, sensitive UI targets, code execution (`python3`, `node`, …), network transfers (`curl`, `git`, …), or messaging, calls, contacts, location, camera or microphone. Once tool or screen output is fed back to the model, approvals return, because that text is untrusted and may contain prompt injection.
-- **Proactive Extras:** One-command Termux installer (`termux-bridge/setup_bridge.sh`), group rooms with `@bot` routing and burst coalescing, `WorkManager` 1-request scheduled routines, and Android Keystore AES-256-GCM encrypted secret storage.
+- **Multi-Step Agent Loop & Continuation (`AgentLoopRunner`):** `onApprove` persists and resumes remaining queued steps and automatically triggers pass 2+ via Room `pending_continuations`. Time-boxed Turbo sessions (up to 6 passes, immediately revocable via HUD `STOP` or Kill Switch) allow read-only `snapshot` while keeping un-bypassable confirmation gates on `Send`, `Pay`, `Delete`, `Uninstall`, and UPI/banking apps. Includes a canonical SHA-256 screen-hash stall detector (`LoopGuard`).
+- **Multi-Window UI Control (`UiTreeAnalyzer` & `VoleAccessibilityService`):** Excludes overlay, IME, and system windows; tracks keyboard occlusion; prunes layout wrappers up to 120 semantic nodes; uses event-driven settling (`250ms` debounce, `1800ms` cap); resolves targets by `#idx` → `viewId` suffix → exact text/desc → partial match with `dispatchGesture()` fallback; injects text via a 3-tier ladder (`ACTION_SET_TEXT`, API 33+ `AccessibilityInputConnection.commitText`, `EXTRA_IS_SENSITIVE` clipboard paste + immediate clear) with mandatory `refresh()` read-back verification.
+- **Floating Cross-App HUD & Vision:** Draggable `TYPE_ACCESSIBILITY_OVERLAY` status pill (`AgentOverlayHud`) with a ≥48dp `STOP` button and 350ms radial tap-ripple overlay, excluded from Vole's own UI snapshots. Adds `lookup_contact{query}` (with runtime `READ_CONTACTS` request) and real API 30+ `AccessibilityService.takeScreenshot()` resized ≤1080px with an optional Set-of-Mark grid (`click_at` disabled without a screenshot in that turn).
+- **Universal Model Switcher (`UniversalModelPicker`):** Reusable searchable Material 3 `ModalBottomSheet` used across Bot Studio and the Chat top bar subtitle with `All | Ready (Key Set) | Free` filters, live verification badges (`Verified · 142ms` / `Missing Key` with Vault shortcut), and inline custom model ID entry. Mid-chat switches persist directly to Room.
+- **Hardened Key Vault & Preview Importer (`EnvImportParser`, `ProviderKeyValidator`):** SAF wildcard (`*/*`) `.env` / `.env.local` / `.txt` importer decoding UTF-8 and UTF-16 LE/BE BOMs (rejecting binary NUL / >64KB files), parsing `KEY=value`, `KEY: value`, `export `, unquoted inline `#` comments, and `Bearer ` prefixes with a **Preview-Before-Overwrite** bottom sheet (`NEW` / `OVERWRITE` / `UNCHANGED` masked diffs). Zero-token `GET /models` key verification with 5s timeout, `WindowManager.LayoutParams.FLAG_SECURE` while viewing the Vault, `android:allowBackup="false"`, and zero plaintext fallback.
+- **OxygenOS 16 & Anti-Slop Polish:** Bundled Bricolage Grotesque, IBM Plex Sans, and IBM Plex Mono typography, WCAG AA ≥4.5:1 tokens (including dark Kill Switch `#11100F` on `#F25C54` and light Turbo banner `#A93820` on `#F1EDE6`), decluttered 3-control chat header with `⋮` overflow, collapsible tool-call timeline chips, and a compact **OxygenOS 16 Health Card** checking Accessibility, Doze whitelist, and `specialUse` Foreground Service.
+- **One-Heavy-Request Engine + Hardened Termux Bridge:** Structured JSON bundles (`steps: [...]`, enforcing at most 1 mutating UI step per turn), `response_format: json_object` with HTTP 400 retry, native `tools` / `functionDeclarations` with fallback, and loopback-only (`127.0.0.1`) HMAC-SHA256 Termux bridge with strict flag parity (`rg -z/--search-zip`, `curl -K/--config/-T/--upload-file`).
 
 ## UI Preview
 
-| Bot Roster & Quota HUD | Heavy-Request Chat & Approval | 3-Layer Phone Control | Quota Governor & Vault |
-| :---: | :---: | :---: | :---: |
-| ![Roster](docs/screenshots/01-roster.png) | ![Chat](docs/screenshots/02-chat-approval.png) | ![Control](docs/screenshots/03-phone-control.png) | ![Quota](docs/screenshots/04-quota-engine.png) |
+Real Jetpack Compose screenshots rendered headlessly via Roborazzi (`780×1688`, `390×844dp @ xhdpi`):
+
+| Bot Roster & Quota HUD | Chat, Timeline Chips & Approval | Phone Control & OxygenOS 16 Health |
+| :---: | :---: | :---: |
+| ![Roster](docs/screenshots/01-roster.png) | ![Chat](docs/screenshots/02-chat-approval.png) | ![Control](docs/screenshots/03-phone-control.png) |
+
+| Key Vault & Preview Import | Dark Mode Universal Model Picker | Bot Studio & Model Field |
+| :---: | :---: | :---: |
+| ![Vault](docs/screenshots/04-vault-import.png) | ![Model Picker](docs/screenshots/05-model-picker.png) | ![Bot Studio](docs/screenshots/06-bot-studio.png) |
 
 ## Quick Start
 
-### 1. Start the Termux Bridge (on your Android phone)
+### 1. Download & Install APK (Android 8.0+)
+Download the latest APK and SHA-256 checksum from **[GitHub Releases](https://github.com/aarush-ships/vole/releases/latest)**.
+
+> **OnePlus / OxygenOS 15–16 Note (Restricted Settings):** Android may gray out **Accessibility → Vole Phone Control** for directly sideloaded APKs. Either tap **⋮ → Allow restricted settings** inside Vole's App Info page, or install via **[SAI (Split APKs Installer)](https://github.com/Aefyr/SAI)** / `adb install` so Accessibility unlocks cleanly.
+
+### 2. Start the Termux Bridge (on your Android phone)
 ```bash
 cd termux-bridge
 bash setup_bridge.sh
 ```
 Copy the generated 256-bit HMAC secret from `~/.vole/.vole_secret` into **Vole → Vault & Quota**.
 
-### 2. Build & Test
+### 3. Build, Test & Verify on Device
 ```bash
 # Run Termux bridge unit + Red-Team adversarial security tests (25 tests)
 python3 -m unittest discover -s termux-bridge/tests -v
 
-# Run Android Kotlin unit tests & assemble debug APK
-gradle testDebugUnitTest assembleDebug
+# Run Android Kotlin/Robolectric/Roborazzi tests (57 tests) & assemble debug APK
+./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+# Optional OnePlus Nord 4 ADB smoke verification (Accessibility, Doze, phantom procs, WhatsApp nonce)
+./scripts/verify_nord4.sh
 ```
 
 ## Security & Red-Team Posture
 
 - Loopback-only (`127.0.0.1`) bridge binding with `X-Vole-Timestamp`, `X-Vole-Nonce`, and `X-Vole-Signature` (HMAC-SHA256 over canonical method/path/timestamp/nonce/body-SHA256).
-- Zero `shell=True` calls; shell metacharacters (`; & | \` $ > < \n`), relative symlink jail escapes, decimal/hex/IPv6-mapped SSRF, `file://` schemes, and HTTP `-L` redirects are blocked in `termux-bridge/policy.py`.
-- Untrusted screen/tool output is fenced inside `<UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>` tags with closing-tag redaction to resist prompt injection.
-- API keys are sent in request headers (`x-goog-api-key`, `Authorization: Bearer`) and stored exclusively in Android Keystore `EncryptedSharedPreferences`.
+- Zero `shell=True` calls; shell metacharacters, relative symlink escapes, decimal/hex/IPv6-mapped SSRF, `file://` schemes, HTTP `-L` redirects, `rg -z/--search-zip`, and `curl -K/--config/-T/--upload-file` are blocked identically in Kotlin `ToolRegistry` and `termux-bridge/policy.py`.
+- Word-boundary `sensitiveUiKeywords` checks run only on tap target labels/IDs (never on free-form message bodies in `type.text`).
+- Untrusted screen/tool output is fenced inside `<UNTRUSTED_SCREEN_OR_TOOL_OUTPUT>` tags with closing-tag redaction.
+- API keys are sent only in request headers (`x-goog-api-key`, `Authorization: Bearer`), masked in import previews, hidden from screenshots/Recents via `FLAG_SECURE`, and stored exclusively in Android Keystore `EncryptedSharedPreferences`.
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Apache License 2.0 — see [LICENSE](LICENSE).

@@ -33,8 +33,8 @@ android {
         applicationId = "com.aarush.vole"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("VOLE_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 2)
-        versionName = (System.getenv("VOLE_VERSION_NAME")?.trim()?.ifBlank { null } ?: "0.2.0")
+        versionCode = (System.getenv("VOLE_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 4)
+        versionName = (System.getenv("VOLE_VERSION_NAME")?.trim()?.ifBlank { null } ?: "0.3.1")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -116,6 +116,13 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.test.ext:junit-ktx:1.2.1")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("androidx.room:room-testing:2.6.1")
+    // Headless Jetpack Compose screenshot rendering (Roborazzi)
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation(composeBom)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.39.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.39.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.39.0")
 }

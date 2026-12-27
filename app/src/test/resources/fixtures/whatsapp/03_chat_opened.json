@@ -1,0 +1,42 @@
+{
+  "windows": [
+    {
+      "type": 1,
+      "layer": 2,
+      "isActive": true,
+      "isFocused": true,
+      "packageName": "com.whatsapp",
+      "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.widget.FrameLayout",
+        "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.TextView",
+            "viewId": "com.whatsapp:id/conversation_contact_name",
+            "text": "Mom",
+            "bounds": { "left": 180, "top": 130, "right": 500, "bottom": 210 }
+          },
+          {
+            "className": "android.widget.EditText",
+            "viewId": "com.whatsapp:id/entry",
+            "text": "",
+            "contentDesc": "Message",
+            "isClickable": true,
+            "isEditable": true,
+            "isFocusable": true,
+            "isFocused": false,
+            "bounds": { "left": 120, "top": 2180, "right": 840, "bottom": 2310 }
+          },
+          {
+            "className": "android.widget.ImageButton",
+            "viewId": "com.whatsapp:id/voice_note_btn",
+            "contentDesc": "Voice message",
+            "isClickable": true,
+            "bounds": { "left": 880, "top": 2180, "right": 1030, "bottom": 2310 }
+          }
+        ]
+      }
+    }
+  ]
+}

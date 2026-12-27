@@ -20,6 +20,8 @@ import com.aarush.vole.data.db.BotEntity
 import com.aarush.vole.data.db.PermissionMode
 import com.aarush.vole.data.db.ProviderKind
 import com.aarush.vole.engine.QuotaGovernor
+import com.aarush.vole.ui.components.ModelPickerField
+import com.aarush.vole.ui.components.ProviderBadgeState
 import com.aarush.vole.ui.theme.VoleThemeTokens
 import com.aarush.vole.ui.theme.VoleTokens
 import java.util.UUID
@@ -95,6 +97,9 @@ private val RESERVED_HANDLES = setOf("all", "everyone")
 fun BotStudioScreen(
     existing: BotEntity? = null,
     existingHandles: Set<String> = emptySet(),
+    configuredProviders: Set<ProviderKind> = emptySet(),
+    providerStatuses: Map<ProviderKind, ProviderBadgeState> = emptyMap(),
+    onOpenVault: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSave: (BotEntity) -> Unit,
     onImportJson: (String) -> String?
@@ -107,11 +112,6 @@ fun BotStudioScreen(
     var systemPrompt by remember(existing?.id) { mutableStateOf(existing?.systemPrompt ?: "") }
     var provider by remember(existing?.id) { mutableStateOf(existing?.provider ?: ProviderKind.GEMINI_FREE) }
     var modelId by remember(existing?.id) { mutableStateOf(existing?.modelId ?: QuotaGovernor.defaultModelFor(ProviderKind.GEMINI_FREE)) }
-    var showCustomModel by remember(existing?.id) {
-        mutableStateOf(
-            existing != null && QuotaGovernor.modelsFor(existing.provider).none { it.id == existing.modelId }
-        )
-    }
     var permMode by remember(existing?.id) { mutableStateOf(existing?.permissionMode ?: PermissionMode.AUTO_SAFE) }
     var allowIntents by remember(existing?.id) { mutableStateOf(existing?.allowIntents ?: true) }
     var allowTermux by remember(existing?.id) { mutableStateOf(existing?.allowTermux ?: true) }
@@ -119,11 +119,6 @@ fun BotStudioScreen(
     var handleError by remember(existing?.id) { mutableStateOf<String?>(null) }
     var importBlob by remember(existing?.id) { mutableStateOf("") }
     var importError by remember(existing?.id) { mutableStateOf<String?>(null) }
-
-    val providerChoices = remember(existing?.id) {
-        ProviderKind.entries.filter { it != ProviderKind.TERMUX_CLI || existing?.provider == ProviderKind.TERMUX_CLI }
-    }
-    val modelChoices = remember(provider) { QuotaGovernor.modelsFor(provider) }
 
     Column(
         modifier = Modifier
@@ -171,7 +166,6 @@ fun BotStudioScreen(
                             allowIntents = preset.allowIntents
                             allowTermux = preset.allowTermux
                             allowAccessibility = preset.allowAccessibility
-                            showCustomModel = false
                             handleError = null
                         },
                         shape = crispShape,
@@ -199,82 +193,19 @@ fun BotStudioScreen(
         OutlinedTextField(value = systemPrompt, onValueChange = { systemPrompt = it }, label = { Text("Personality & instructions") }, minLines = 3, modifier = Modifier.fillMaxWidth(), shape = crispShape)
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
-        Text("Provider", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            providerChoices.forEach { kind ->
-                val selected = provider == kind
-                OutlinedButton(
-                    onClick = {
-                        provider = kind
-                        modelId = QuotaGovernor.defaultModelFor(kind)
-                        showCustomModel = false
-                    },
-                    shape = crispShape,
-                    border = BorderStroke(1.dp, if (selected) c.ink else c.hairline)
-                ) {
-                    Text(
-                        QuotaGovernor.labelFor(kind),
-                        color = if (selected) c.ink else c.muted,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        Text("Select verified model (no typing errors)", style = MaterialTheme.typography.labelMedium, color = c.muted)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            modelChoices.forEach { opt ->
-                val selected = modelId == opt.id
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, if (selected) c.ink else c.hairline, crispShape)
-                        .clickable {
-                            modelId = opt.id
-                            showCustomModel = false
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(opt.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(opt.id, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(opt.note, style = MaterialTheme.typography.bodySmall, color = c.muted)
-                    }
-                    RadioButton(
-                        selected = selected,
-                        onClick = {
-                            modelId = opt.id
-                            showCustomModel = false
-                        }
-                    )
-                }
-            }
-        }
-
-        TextButton(onClick = { showCustomModel = !showCustomModel }) {
-            Text(
-                if (showCustomModel) "Hide custom model ID" else "Advanced: enter custom model ID",
-                color = c.muted
-            )
-        }
-        if (showCustomModel) {
-            OutlinedTextField(
-                value = modelId,
-                onValueChange = { modelId = it },
-                label = { Text("Custom model ID") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = crispShape
-            )
-        }
+        Text("Provider & Model", style = MaterialTheme.typography.labelMedium, color = c.muted)
+        ModelPickerField(
+            selectedProvider = provider,
+            selectedModelId = modelId,
+            configuredProviders = configuredProviders,
+            providerStatuses = providerStatuses,
+            includeTermuxCli = existing?.provider == ProviderKind.TERMUX_CLI,
+            onSelect = { nextProvider, nextModel ->
+                provider = nextProvider
+                modelId = nextModel
+            },
+            onOpenVault = onOpenVault
+        )
 
         HorizontalDivider(thickness = 1.dp, color = c.hairline)
         Text("Permissions & 3-layer access", style = MaterialTheme.typography.labelMedium, color = c.muted)
@@ -309,7 +240,7 @@ fun BotStudioScreen(
         }
         if (permMode == PermissionMode.TURBO) {
             Text(
-                "Turbo pre-approves enabled Intents, jailed Termux commands, and Accessibility UI sequences (up to 6 passes) without per-step cards. Kill switch and hard-blocks stay enforced.",
+                "Turbo grants a time-boxed session (up to 6 passes, revocable via STOP/Kill Switch): snapshots, intents, jailed Termux, and ordinary UI actions run directly. Send, Pay, Delete, Uninstall, UPI/banking apps, screenshots, and clipboard still require confirmation.",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.accent
             )

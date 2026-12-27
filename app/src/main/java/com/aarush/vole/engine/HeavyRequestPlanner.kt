@@ -53,7 +53,7 @@ object HeavyRequestPlanner {
     ): String {
         val enabledLayers = buildList {
             if (allowIntents) add(
-                "intent: open_app{package}, prefill_whatsapp{phone,text}, prefill_sms{phone,text}, " +
+                "intent: open_app{package}, lookup_contact{query}, prefill_whatsapp{phone,text}, prefill_sms{phone,text}, " +
                     "prefill_email{to,subject,body}, set_alarm{hour,minute,label}, add_calendar{title,description}, " +
                     "set_dnd{mode: on|off|priority|alarms}, open_settings{panel: wifi|bluetooth|volume|display|battery|dnd|accessibility}, clipboard_get{}, clipboard_set{text,sensitive}, workspace_read{name}, workspace_write{name,content}"
             )
@@ -61,7 +61,7 @@ object HeavyRequestPlanner {
                 "termux: exec{command}, termux_api{command}, batch{commands: newline-separated commands}, files_list{path}"
             )
             if (allowAccessibility) add(
-                "accessibility: snapshot{}, screenshot{}, wait{ms}, tap{label}, type{text}, scroll{direction: forward|backward}, back{}, home{}, recents{}"
+                "accessibility: snapshot{}, screenshot{}, wait{ms}, tap{target}, click_at{x,y} (ONLY after screenshot), type{target,text,pressSend}, scroll{direction: forward|backward}, back{}, home{}, recents{}"
             )
         }.joinToString("\n")
 
@@ -155,21 +155,51 @@ ${if (turboBlock.isNotEmpty()) "\n$turboBlock" else ""}
                     }
                 }
                 val res = json.decodeFromJsonElement(HeavyPlanResponse.serializer(), JsonObject(cleanedMap))
-                res.copy(
-                    steps = res.steps.take(MAX_STEPS_PER_BUNDLE),
-                    memoryPatch = res.memoryPatch
-                        .map { it.trim().take(MAX_MEMORY_FACT_CHARS) }
-                        .filter { it.isNotEmpty() }
-                        .take(MAX_MEMORY_FACTS),
-                    choices = res.choices
-                        .map { it.trim().take(80) }
-                        .filter { it.isNotEmpty() }
-                        .take(4)
+                enforceSingleUiAction(
+                    res.copy(
+                        steps = res.steps.take(MAX_STEPS_PER_BUNDLE),
+                        memoryPatch = res.memoryPatch
+                            .map { it.trim().take(MAX_MEMORY_FACT_CHARS) }
+                            .filter { it.isNotEmpty() }
+                            .take(MAX_MEMORY_FACTS),
+                        choices = res.choices
+                            .map { it.trim().take(80) }
+                            .filter { it.isNotEmpty() }
+                            .take(4)
+                    )
                 )
             }.getOrNull()
             if (parsed != null) return parsed
         }
         return HeavyPlanResponse(reply = rawText.trim())
+    }
+
+    /**
+     * Prevents stale-screen mistakes by keeping at most one mutating Accessibility UI step
+     * per model turn and requesting a fresh follow-up observation.
+     */
+    fun enforceSingleUiAction(plan: HeavyPlanResponse): HeavyPlanResponse {
+        val mutatingUiTools = setOf("tap", "click_at", "type", "scroll")
+        val kept = mutableListOf<PlannedStep>()
+        var sawUiMutation = false
+        var trimmed = false
+        for (step in plan.steps) {
+            val isUiMut = step.layer.equals("accessibility", ignoreCase = true) &&
+                step.tool.lowercase() in mutatingUiTools
+            if (isUiMut) {
+                if (sawUiMutation) {
+                    trimmed = true
+                    break
+                }
+                sawUiMutation = true
+            }
+            kept += step
+        }
+        return if (trimmed) {
+            plan.copy(steps = kept, needsFollowUp = true)
+        } else {
+            plan
+        }
     }
 
     fun sanitizeFtsQuery(input: String): String {

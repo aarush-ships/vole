@@ -1,0 +1,36 @@
+{
+  "windows": [
+    {
+      "type": 1,
+      "layer": 2,
+      "isActive": true,
+      "isFocused": true,
+      "packageName": "com.whatsapp",
+      "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+      "root": {
+        "className": "android.widget.FrameLayout",
+        "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+        "children": [
+          {
+            "className": "android.widget.EditText",
+            "viewId": "com.whatsapp:id/entry",
+            "text": "On my way home",
+            "contentDesc": "Message",
+            "isClickable": true,
+            "isEditable": true,
+            "isFocusable": true,
+            "isFocused": true,
+            "bounds": { "left": 120, "top": 2180, "right": 840, "bottom": 2310 }
+          },
+          {
+            "className": "android.widget.ImageButton",
+            "viewId": "com.whatsapp:id/send",
+            "contentDesc": "Send",
+            "isClickable": false,
+            "bounds": { "left": 880, "top": 2180, "right": 1030, "bottom": 2310 }
+          }
+        ]
+      }
+    }
+  ]
+}
