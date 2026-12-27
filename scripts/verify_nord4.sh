@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# OnePlus Nord 4 (CPH2661, OxygenOS 16 / Android 16) on-device smoke verification for Vole v0.3.0
+# OnePlus Nord 4 (CPH2661, OxygenOS 16 / Android 16) on-device smoke verification for Vole v0.3.1
 set -euo pipefail
 
 PKG="com.aarush.vole"
 NONCE="vole-smoke-$(date +%s)"
 FAILURES=0
 
-echo "=== Vole v0.3.0 On-Device Verification (OnePlus Nord 4) ==="
+echo "=== Vole v0.3.1 On-Device Verification (OnePlus Nord 4) ==="
 echo "Nonce: ${NONCE}"
 echo
 

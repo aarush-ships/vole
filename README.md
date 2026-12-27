@@ -8,13 +8,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aarush-ships/vole/releases/latest"><strong>Download Latest APK</strong></a>
+  <a href="https://github.com/aarush-ships/vole/releases/latest"><strong>Download Latest APK (v0.3.1)</strong></a>
   &nbsp;·&nbsp;
   <a href="https://aarush-ships.github.io/vole/"><strong>Live Site &amp; Preview</strong></a>
   &nbsp;·&nbsp;
   <a href="#quick-start">Quick Start</a>
   &nbsp;·&nbsp;
   <a href="LICENSE">Apache-2.0</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/aarush-ships/vole/actions/workflows/android-build.yml"><img src="https://github.com/aarush-ships/vole/actions/workflows/android-build.yml/badge.svg" alt="Vole CI"></a>
+  <a href="https://github.com/aarush-ships/vole/releases/latest"><img src="https://img.shields.io/github/v/release/aarush-ships/vole?label=release&amp;color=3e5243" alt="Latest Release"></a>
+  <a href="https://github.com/aarush-ships/vole/blob/main/LICENSE"><img src="https://img.shields.io/github/license/aarush-ships/vole?color=52524c" alt="Apache-2.0 License"></a>
+  <a href="https://aarush-ships.github.io/vole/"><img src="https://img.shields.io/badge/site-github.io-bf4329" alt="GitHub Pages Site"></a>
 </p>
 
 ## Why Vole?
@@ -46,7 +53,7 @@ Real Jetpack Compose screenshots rendered headlessly via Roborazzi (`780×1688`,
 ## Quick Start
 
 ### 1. Download & Install APK (Android 8.0+)
-Download the latest APK and SHA-256 checksum from **[GitHub Releases](https://github.com/aarush-ships/vole/releases/latest)**.
+Download **[`Vole-v0.3.1-debug.apk`](https://github.com/aarush-ships/vole/releases/download/v0.3.1/Vole-v0.3.1-debug.apk)** (`18.8 MB`) and its **[SHA-256 checksum](https://github.com/aarush-ships/vole/releases/download/v0.3.1/Vole-v0.3.1-debug.apk.sha256)** — or browse **[all releases](https://github.com/aarush-ships/vole/releases/latest)**.
 
 > **OnePlus / OxygenOS 15–16 Note (Restricted Settings):** Android may gray out **Accessibility → Vole Phone Control** for directly sideloaded APKs. Either tap **⋮ → Allow restricted settings** inside Vole's App Info page, or install via **[SAI (Split APKs Installer)](https://github.com/Aefyr/SAI)** / `adb install` so Accessibility unlocks cleanly.
 
